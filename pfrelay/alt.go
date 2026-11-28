@@ -132,7 +132,7 @@ func (c *Client) serveAlt(ctx context.Context, target string, open func(reg *reg
 			if time.Since(started) >= rt.settled {
 				backoff = rt.min
 			}
-			c.logf("lost the server after %s (%v); its connections are closed; registering again in %s", fmtAge(time.Since(started)), err, backoff)
+			c.logf("lost the server after %s (%v); its connections are closed; registering again in %s", tunnel.FormatAge(time.Since(started)), err, backoff)
 		}
 		if !sleep(ctx, backoff) {
 			return nil

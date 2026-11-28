@@ -1,0 +1,36 @@
+# pf-client run -c pf-client.multi.example.toml starts every serve and connect.
+# Use serve -c or connect -c to start just that role. Keep this file mode 0600
+# when it contains tokens.
+
+[[exchange]]
+id = "baba"
+endpoint = "https://relay.example.com/xzfe-aeeg-e2da/"
+transport = "websocket" # omit to use the binary's own transport
+serve_token = "change-me-to-the-token-from-the-console"
+# ca = "ca.pem" # relative to this file
+# insecure = false
+
+[[exchange]]
+id = "office"
+endpoint = "https://hub2.example.com/"
+
+[[serve]]
+exchange_id = "baba"
+word = "k3f9-x2mq-7hpa"
+name = "Office SSH"
+target = "192.168.44.132:22"
+# serve_token = "override-the-exchange-serve-token-here"
+# client_token = "match-this-on-the-connect-side"
+
+[[connect]]
+exchange_id = "office"
+word = "p7wd-4nrc-m2ku"
+bind_type = "network" # default
+bind_addr = "2222"
+
+[[connect]]
+exchange_id = "baba"
+word = "aaaa-bbbb-cccc"
+bind_type = "sock"
+bind_addr = "/tmp/test2.sock"
+bind_mode = "0600" # default for Unix sockets

@@ -11,7 +11,7 @@ import (
 
 func main() {
 	clientcli.Main(clientcli.Program{
-		Name: "pf-client", Version: version, NewClient: pfrelay.NewClient,
+		Name: "pf-client", Transport: "websocket", Version: version, NewClient: pfrelay.NewClient,
 		ProtoMin: pfrelay.ProtoMin, ProtoMax: pfrelay.ProtoMax,
 	})
 }

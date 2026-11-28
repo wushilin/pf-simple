@@ -19,7 +19,7 @@ func main() {
 		_ = os.Setenv("QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING", "true")
 	}
 	clientcli.Main(clientcli.Program{
-		Name: "pf-client-quic", Version: version, NewClient: pfrelayquic.NewClient,
+		Name: "pf-client-quic", Transport: "quic", Version: version, NewClient: pfrelayquic.NewClient,
 		ProtoMin: pfrelayquic.Proto, ProtoMax: pfrelayquic.Proto,
 	})
 }

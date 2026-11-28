@@ -646,6 +646,50 @@ client_token = "..."             # optional, both commands; or $PF_CLIENT_TOKEN
 listen = "2222"                  # for: pf-client connect -c client.toml
 ```
 
+### Multi-tunnel client configuration
+
+Use [the multi-tunnel config example](pf-client.multi.example.toml) to
+serve and connect through one or more relay servers in one process.
+
+```sh
+pf-client run -c client.multi.toml       # start every serve and connect
+pf-client serve -c client.multi.toml     # start every serve
+pf-client connect -c client.multi.toml   # start every connect
+```
+
+- Each `[[exchange]]` defines an HTTPS relay endpoint and has a unique
+  `id` of 1–32 ASCII letters, digits, underscores, dots or hyphens.
+  `transport` defaults to the binary's transport. Use `pf-client` for
+  `websocket` and `pf-client-quic` for `quic`. Set `ca` to a PEM file
+  (relative to the config file) or set `insecure = true` to skip
+  certificate verification.
+- Each `[[serve]]` references an `exchange_id` and requires a fixed
+  `word`, a `name` and a TCP `target`. It uses the exchange's
+  `serve_token` by default. Set `serve_token` on the serve to override
+  it, or set it to an empty string for anonymous registration where
+  the relay allows it.
+- Each `[[connect]]` references an `exchange_id` and requires a
+  `word` and a unique `bind_addr`. The default `bind_type = "network"`
+  takes a TCP address or a port alone for loopback. Use
+  `bind_type = "sock"` with an absolute Unix socket path and an
+  optional octal `bind_mode` string (default `"0600"`). The client
+  replaces stale sockets, refuses active sockets and existing files,
+  and removes its socket on shutdown.
+- Set `client_token` on a serve and on each matching connect that needs
+  access. Put tokens in the multi-tunnel file itself and use
+  `chmod 600` to restrict access. Use the flat file for
+  `server-version -c`, and the CLI or a flat file for stdio.
+
+Keep flat keys and multi-tunnel tables in separate files. Within an exchange,
+a word can appear once in `[[serve]]` and once in `[[connect]]`, so both roles
+can run in the same file. The client opens all selected listeners before
+starting the tunnels and validates the entire file before opening a listener.
+An incompatible protocol discovered during startup or
+an outright refusal of a first registration stops the whole run. Once
+registered, each serve reconnects independently. Startup summaries and
+tunnel logs use the exchange and the shortened word, such as
+`[office k3f9-…]`.
+
 Without `-k`, a certificate that does not verify (self-signed, private CA)
 is shown with its subject and SHA-256 fingerprint, and `pf-client` asks
 whether to trust it; a yes pins that exact certificate for the run. When it
@@ -663,12 +707,25 @@ How it behaves:
 - Whatever breaks, at any point of the chain, every party lets go: the side
   that sees the break at once, the far side after the 30 second idle rule.
   A link that goes silent without closing is noticed after 30 seconds
-  without a keepalive (one is sent every 10). Each client logs the end of
-  every connection with its lifetime, the bytes each way, and the hop that
-  broke, named the same at both ends:
+  without a keepalive (one is sent every 10).
+- Both clients and the server log every connection when it opens and when
+  it closes, under the tunnel it belongs to (the first group of its word)
+  and with the same connection id in all three logs. Each line ends with
+  how many connections that tunnel carries now and how many it has carried
+  in all: since the program started for a client, since the tunnel was
+  registered for the server. The closing line has the lifetime, the bytes
+  each way, and why it ended; the clients name the hop that broke, the same
+  at both ends.
 
   ```
-  connection 61578a5b closed after 2h3m10s: app->target 86 B, target->app 3.0 MiB; the target reset its connection to pf-client serve
+  # pf-client serve
+  [k3f9-…] connection 61578a5b opened: tunnel -> 192.168.44.132:22; 2 active, 12 total
+  [k3f9-…] connection 61578a5b closed after 2h3m10s: app->target 86 B, target->app 3.0 MiB; the target reset its connection to pf-client serve; 1 active, 12 total
+  # pf-client connect
+  [k3f9-…] connection 61578a5b opened: 127.0.0.1:50412 -> tunnel k3f9-…; 2 active, 12 total
+  # pf-simple
+  relay: k3f9-… "Office SSH": connection 61578a5b opened: 203.0.113.7:50413 -> 198.51.100.9:41822; 2 active, 12 total
+  relay: k3f9-… "Office SSH": connection 61578a5b closed after 2h3m10s: app->target 86 B, target->app 3.0 MiB; closed; 1 active, 12 total
   ```
 
 - Each forwarded TCP connection is one WebSocket from each side, joined at

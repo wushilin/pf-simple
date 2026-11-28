@@ -218,7 +218,8 @@ func handleConnection(ctx context.Context, id uint64, start time.Time, client ne
 
 // servePipe copies between two connected legs until both directions end, and
 // closes them. Listeners hand it two TCP connections, tunnels two WebSockets.
-func servePipe(id uint64, start time.Time, client, upstream net.Conn, l *listenerStats, idleTimeout time.Duration) {
+// It returns the flow log's record of how the pipe ended.
+func servePipe(id uint64, start time.Time, client, upstream net.Conn, l *listenerStats, idleTimeout time.Duration) (end flowView) {
 	defer client.Close()
 	defer upstream.Close()
 	p := pipes.add(id, start, l, client, upstream)
@@ -226,14 +227,14 @@ func servePipe(id uint64, start time.Time, client, upstream net.Conn, l *listene
 		flows.refused(id, l, start, client, flowRefused, "listener stopped")
 		reject(client)
 		reject(upstream)
-		return
+		return flowView{Result: flowRefused, Reason: "listener stopped"}
 	}
 	idle := false
 	// Runs before the deferred Closes, so the flow log sees the pipe's final
 	// counts and both addresses.
 	defer func() {
 		pipes.remove(p)
-		flows.ended(p, idle)
+		end = flows.ended(p, idle)
 	}()
 	defer p.end()
 	flows.opened(p)
@@ -309,12 +310,13 @@ func servePipe(id uint64, start time.Time, client, upstream net.Conn, l *listene
 			default:
 			}
 			idle = true
-			return // deferred Close interrupts the remaining blocked copy.
+			return end // deferred Close interrupts the remaining blocked copy.
 		}
 	}
 	if timer != nil {
 		timer.Stop()
 	}
+	return end
 }
 
 // copyBuffered moves src to dst through a user-space buffer, counting bytes

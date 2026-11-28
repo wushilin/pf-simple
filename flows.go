@@ -112,8 +112,9 @@ func (f *flowLog) opened(p *pipe) {
 	}
 }
 
-// ended records a pipe that closed, with how it ended.
-func (f *flowLog) ended(p *pipe, idle bool) {
+// ended records a pipe that closed, with how it ended, and returns the
+// record.
+func (f *flowLog) ended(p *pipe, idle bool) flowView {
 	v := p.flow()
 	v.Ended = time.Now().UnixMilli()
 	switch {
@@ -130,6 +131,7 @@ func (f *flowLog) ended(p *pipe, idle bool) {
 		v.Result = flowClosed
 	}
 	f.record(v)
+	return v
 }
 
 // refused records a connection that never became a pipe: it opens and

@@ -39,3 +39,5 @@ listen = "2222"
 
 # Skip the check of the server's certificate (like -k).
 # insecure = false
+
+# For several tunnels or relay servers, see pf-client.multi.example.toml.

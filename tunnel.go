@@ -172,6 +172,7 @@ type relayTunnel struct {
 	legOf   map[uint64]*relayLeg  // open pipe -> its reusable leg, if it has one
 	pool    []*idleLeg            // idle legs, oldest first
 	nextLeg int
+	opened  uint64 // connections joined since it was registered
 	closed  bool
 }
 
@@ -193,6 +194,9 @@ var errNoLeg = errors.New("no such idle leg")
 
 // wordLabel is a word as logs and the flow log show it: the first group.
 func wordLabel(word string) string { return word[:4] + "-…" }
+
+// label names the tunnel in the log lines about its connections.
+func (t *relayTunnel) label() string { return fmt.Sprintf("%s %q", wordLabel(t.word), t.name) }
 
 // newTunnelHub takes tenants that loadConfig or parseArgs already checked,
 // and loads the reservations kept in statePath, if any. One whose tenant no
@@ -1205,14 +1209,21 @@ func (h *tunnelHub) relay(t *relayTunnel, connID string, client *tunnel.Stream) 
 		l.failed.Add(1)
 		changes.notify()
 		flows.refused(id, l, start, client, flowFailed, reason)
+		log.Printf("relay: %s: connection %s from %s failed: %s", t.label(), connID[:8], client.RemoteAddr(), reason)
 		client.Fail(reason)
 		return
 	}
+	// Each change is logged with the tunnel's counts, under the lock so the
+	// lines appear in the order of the counts. The id is the one both
+	// pf-clients log.
 	t.mu.Lock()
 	t.connIDs[id] = connID
 	if served.leg != nil {
 		t.legOf[id] = served.leg
 	}
+	t.opened++
+	log.Printf("relay: %s: connection %s opened: %s -> %s; %d active, %d total",
+		t.label(), connID[:8], client.RemoteAddr(), t.serveAddr, len(t.connIDs), t.opened)
 	t.mu.Unlock()
 	// When the hub cuts a leg, it says what broke, so that side's log can
 	// name the hop and not just "closed".
@@ -1228,10 +1239,18 @@ func (h *tunnelHub) relay(t *relayTunnel, connID string, client *tunnel.Stream) 
 	if served.leg == nil { // a reused leg ends its generation instead (§12.5)
 		upstream.Failed = func() string { return remoteReason(client) }
 	}
+	var end flowView
 	defer func() {
+		how := end.Result
+		if end.Reason != "" {
+			how += " (" + end.Reason + ")"
+		}
 		t.mu.Lock()
 		delete(t.connIDs, id)
 		delete(t.legOf, id)
+		log.Printf("relay: %s: connection %s closed after %s: app->target %s, target->app %s; %s; %d active, %d total",
+			t.label(), connID[:8], tunnel.FormatAge(time.Since(start)),
+			tunnel.FormatBytes(int64(end.BytesUp)), tunnel.FormatBytes(int64(end.BytesDown)), how, len(t.connIDs), t.opened)
 		t.mu.Unlock()
 	}()
 	var up net.Conn = upstream
@@ -1255,7 +1274,7 @@ func (h *tunnelHub) relay(t *relayTunnel, connID string, client *tunnel.Stream) 
 		// clean finish (protocol 2, §12.5).
 		up = &reusableUpstream{Stream: upstream, h: h, t: t, leg: served.leg, client: client, pipeID: id}
 	}
-	servePipe(id, start, client, up, l, h.idle)
+	end = servePipe(id, start, client, up, l, h.idle)
 }
 
 // remoteReason is the reason the far end of s gave for failing it, if it
