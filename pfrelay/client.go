@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -67,6 +68,12 @@ type Client struct {
 	MaxProto int
 
 	reg registry // connections and totals
+
+	// The connections this tunnel carries now, and all it has carried since
+	// the program started: logged whenever either changes.
+	connMu sync.Mutex
+	active int
+	total  uint64
 
 	// alt is a transport other than WebSocket, attached by pfrelayquic
 	// (alt.go); nil for WebSocket.
@@ -398,8 +405,7 @@ func (c *Client) ServeOne(ctx context.Context, local HalfCloser) error {
 			taken.Store(false)
 			return
 		}
-		c.logf("connection %s open: tunnel -> stdin/stdout", short(id))
-		started := time.Now()
+		started := c.logOpen(short(id), "tunnel -> stdin/stdout")
 		stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
 		defer stop()
 		rec := c.reg.add(id, SideServe, stream)
@@ -503,7 +509,7 @@ func (c *Client) serve(ctx context.Context, target string, open func(reg *regist
 			if time.Since(started) >= rt.settled {
 				backoff = rt.min
 			}
-			c.logf("lost the server after %s (%v); its connections are closed; registering again in %s", fmtAge(time.Since(started)), err, backoff)
+			c.logf("lost the server after %s (%v); its connections are closed; registering again in %s", tunnel.FormatAge(time.Since(started)), err, backoff)
 		}
 		if !sleep(ctx, backoff) {
 			return nil
@@ -627,7 +633,7 @@ func (c *Client) serveConn(ctx context.Context, reg *registration, id, target st
 			return
 		}
 	}
-	c.logf("connection %s open: tunnel -> %s", short(id), target)
+	c.logOpen(short(id), "tunnel -> "+target)
 	stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
 	defer stop()
 	rec := c.reg.add(id, SideServe, stream)
@@ -646,42 +652,43 @@ func short(id string) string { return id[:min(len(id), 8)] }
 // enough to connect.
 func (c *Client) wordLabel() string { return c.word[:4] + "-…" }
 
-func fmtBytes(n int64) string {
-	units := []string{"B", "KiB", "MiB", "GiB", "TiB"}
-	v, i := float64(n), 0
-	for v >= 1024 && i < len(units)-1 {
-		v /= 1024
-		i++
-	}
-	if i == 0 {
-		return fmt.Sprintf("%d B", n)
-	}
-	return fmt.Sprintf("%.1f %s", v, units[i])
-}
+// Label names this client's tunnel in a log that several tunnels share: the
+// first group of its word.
+func (c *Client) Label() string { return c.wordLabel() }
 
-func fmtAge(d time.Duration) string {
-	if d < time.Minute {
-		return d.Round(100 * time.Millisecond).String()
-	}
-	return d.Round(time.Second).String()
-}
-
-// logEnd reports a finished connection: how long it lasted, what it carried
-// each way, and why it ended. The directions are named from the two ends of
-// the whole tunnel, so both clients' logs read the same.
 func (c *Client) logf(format string, args ...any) {
 	if c.Logf != nil {
 		c.Logf(format, args...)
 	}
 }
 
+// logOpen reports a connection that is now carried, with how many this
+// tunnel carries and how many it has carried in all, and returns when it
+// started. Every logOpen is followed by one logEnd. The counts are logged
+// under the lock, so the lines appear in the order of the counts.
+func (c *Client) logOpen(id, route string) time.Time {
+	c.connMu.Lock()
+	defer c.connMu.Unlock()
+	c.active++
+	c.total++
+	c.logf("connection %s opened: %s; %d active, %d total", id, route, c.active, c.total)
+	return time.Now()
+}
+
+// logEnd reports a finished connection: how long it lasted, what it carried
+// each way, why it ended, and the counts of logOpen after it. The
+// directions are named from the two ends of the whole tunnel, so both
+// clients' logs read the same.
 func (c *Client) logEnd(id string, started time.Time, e ended, serving bool) {
 	toTarget, toApp := e.toFar, e.toLocal
 	if serving { // here "local" is the target
 		toTarget, toApp = e.toLocal, e.toFar
 	}
-	c.logf("connection %s closed after %s: app->target %s, target->app %s; %s",
-		id, fmtAge(time.Since(started)), fmtBytes(toTarget), fmtBytes(toApp), e.reason)
+	c.connMu.Lock()
+	defer c.connMu.Unlock()
+	c.active--
+	c.logf("connection %s closed after %s: app->target %s, target->app %s; %s; %d active, %d total",
+		id, tunnel.FormatAge(time.Since(started)), tunnel.FormatBytes(toTarget), tunnel.FormatBytes(toApp), e.reason, c.active, c.total)
 }
 
 // HalfCloser is the application's end of a forwarded connection: a TCP
@@ -932,8 +939,8 @@ func (c *Client) carry(ctx context.Context, local HalfCloser, from string) error
 		c.logf("connection from %s refused: %v", from, err)
 		return err
 	}
-	id, started := short(fullID), time.Now()
-	c.logf("connection %s open: %s -> tunnel %s", id, from, c.wordLabel())
+	id := short(fullID)
+	started := c.logOpen(id, from+" -> tunnel "+c.wordLabel())
 	stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
 	defer stop()
 	rec := c.reg.add(fullID, SideConnect, stream)

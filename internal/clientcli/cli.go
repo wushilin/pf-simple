@@ -72,7 +72,9 @@ Flags:
   -c, --config <file>    read everything from a TOML file instead of the
                          command line; keys: server, word, target (serve),
                          listen (connect), name, serve_token, client_token,
-                         ca, insecure
+                         ca, insecure. Several tunnels in one run: give each
+                         its own [[tunnel]] table with word, target or
+                         listen, name and client_token (not stdio)
   -n, --name <name>      what the tunnel is called in the server's console,
                          e.g. "Office SSH"; "serve" needs it
   -s, --serve-token <t>  your serve token, from the server's admin: permission
@@ -103,6 +105,13 @@ mistake stops them: a malformed argument, or the server refusing the very
 first "serve" (wrong serve token, or a word that belongs to someone else).
 Nothing is resumed: a connection whose link breaks is closed, and whatever
 was using it connects again.
+
+Every log line starts with the tunnel it is about, as the first group of
+its word: [k3f9-…]. Each connection is logged when it opens and when it
+closes, with its id, the same on both sides and on the server, and with how
+many connections that tunnel carries now and has carried since the start:
+
+  [k3f9-…] connection 61578a5b opened: tunnel -> 127.0.0.1:22; 1 active, 12 total
 `
 
 // Program is what one command is: its name, version, and how it makes its
@@ -139,33 +148,65 @@ func Main(p Program) {
 	}
 }
 
-// options is one invocation, from the command line or a config file.
-type options struct {
-	command     string // "serve", "connect", "word" or "server-version"
-	server      string
+// forward is one tunnel to serve or to connect to.
+type forward struct {
 	word        string
 	generated   bool   // the word was made up here, so it must be shown
 	endpoint    string // serve: the target; connect: the listen address; "-" for stdio
 	name        string
-	serveToken  string
 	clientToken string
-	ca          string // PEM file of a CA to trust for the server
-	insecure    bool
+}
+
+// options is one invocation, from the command line or a config file.
+type options struct {
+	command string // "serve", "connect", "word" or "server-version"
+	server  string
+	// The tunnel of the command line, or of a config file without
+	// [[tunnel]] tables.
+	forward
+	// many is the tunnels of a config file with [[tunnel]] tables: those
+	// that the command uses. forward is unused then.
+	many       []forward
+	serveToken string
+	ca         string // PEM file of a CA to trust for the server
+	insecure   bool
+}
+
+// forwards is every tunnel of the run.
+func (o *options) forwards() []forward {
+	if o.many != nil {
+		return o.many
+	}
+	return []forward{o.forward}
 }
 
 // fileConfig is a pf-client config file: the same parameters as the command
 // line, for "pf-client serve -c file" or "pf-client connect -c file". One
 // file may hold both target and listen and serve either command.
+//
+// With [[tunnel]] tables one run carries several tunnels through the same
+// server: each table is a tunnel, and word, target, listen and name are
+// given there instead of at the top. A command uses the tables that have
+// its key (target for serve, listen for connect) and leaves the others.
 type fileConfig struct {
-	Server      string `toml:"server"`
+	Server      string       `toml:"server"`
+	Word        string       `toml:"word"`
+	Target      string       `toml:"target"`
+	Listen      string       `toml:"listen"`
+	Name        string       `toml:"name"`
+	ServeToken  string       `toml:"serve_token"`
+	ClientToken string       `toml:"client_token"` // with [[tunnel]]: for the tables that give none
+	CA          string       `toml:"ca"`
+	Insecure    bool         `toml:"insecure"`
+	Tunnels     []fileTunnel `toml:"tunnel"`
+}
+
+type fileTunnel struct {
 	Word        string `toml:"word"`
 	Target      string `toml:"target"`
 	Listen      string `toml:"listen"`
 	Name        string `toml:"name"`
-	ServeToken  string `toml:"serve_token"`
 	ClientToken string `toml:"client_token"`
-	CA          string `toml:"ca"`
-	Insecure    bool   `toml:"insecure"`
 }
 
 var errUsage = errors.New("usage: pf-client serve <server> [word] <target> --name <name>, pf-client connect <server> <word> <listen>, or either with -c <file>; run 'pf-client -h' for more")
@@ -174,7 +215,8 @@ var errUsage = errors.New("usage: pf-client serve <server> [word] <target> --nam
 // if one is named. It returns nil options when it already printed what was
 // asked for (-h, --version).
 func parse(args []string, envToken, envClientToken string, out io.Writer) (*options, error) {
-	o := &options{serveToken: envToken, clientToken: envClientToken}
+	o := &options{serveToken: envToken}
+	o.clientToken = envClientToken
 	configPath, serverFlag := "", ""
 	var pos, flags []string
 	for i := 0; i < len(args); i++ {
@@ -264,17 +306,16 @@ func parse(args []string, envToken, envClientToken string, out io.Writer) (*opti
 		return nil, errUsage
 	}
 
-	o.name = strings.TrimSpace(o.name)
 	var err error
+	if o.ca != "" && o.insecure {
+		return nil, errors.New("--ca and -k contradict each other: trust the CA, or skip the check")
+	}
 	if o.command == "server-version" {
 		if o.serveToken == "" {
 			return nil, errors.New("server-version needs a serve token of that server: give --token, set $PF_SERVE_TOKEN, or put serve_token in the config file. Without one a server says nothing about itself")
 		}
 		if err := pfrelay.CheckSecret("serve token", o.serveToken); err != nil {
 			return nil, err
-		}
-		if o.ca != "" && o.insecure {
-			return nil, errors.New("--ca and -k contradict each other: trust the CA, or skip the check")
 		}
 		if o.word, err = pfrelay.NewWord(); err != nil { // not sent; a client is made with one
 			return nil, err
@@ -284,47 +325,80 @@ func parse(args []string, envToken, envClientToken string, out io.Writer) (*opti
 		}
 		return o, nil
 	}
-	if o.command == "serve" {
-		if o.name == "" {
-			return nil, errors.New("serve needs a name for the tunnel, shown in the server's console: --name \"Office SSH\", or name = \"...\" in the config file")
-		}
-		// No serve token: an anonymous registration, if the server allows it.
-		if o.serveToken != "" {
-			if err := pfrelay.CheckSecret("serve token", o.serveToken); err != nil {
-				return nil, err
-			}
-		}
-		if o.word == "" { // made up here, and printed once it is being served
-			if o.word, err = pfrelay.NewWord(); err != nil {
-				return nil, err
-			}
-			o.generated = true
-		}
-		if isStdio(o.endpoint) {
-			o.endpoint = "-"
-		} else if o.endpoint, err = hostPort(o.endpoint, "target"); err != nil {
+	// No serve token: an anonymous registration, if the server allows it.
+	if o.command == "serve" && o.serveToken != "" {
+		if err := pfrelay.CheckSecret("serve token", o.serveToken); err != nil {
 			return nil, err
 		}
-	} else if isStdio(o.endpoint) {
-		o.endpoint = "-"
+	}
+	if o.many == nil {
+		if err := o.forward.check(o.command, o.server); err != nil {
+			return nil, err
+		}
+		return o, nil
+	}
+	// Several tunnels: each one checked, and no word or port used twice.
+	words, listens := map[string]int{}, map[string]int{}
+	for i := range o.many {
+		f := &o.many[i]
+		if isStdio(f.endpoint) {
+			return nil, fmt.Errorf("tunnel #%d: stdio carries one connection for one tunnel and cannot be in a [[tunnel]] table; give it on the command line, or in a config file without [[tunnel]]", i+1)
+		}
+		if err := f.check(o.command, o.server); err != nil {
+			return nil, fmt.Errorf("tunnel #%d: %w", i+1, err)
+		}
+		if first, dup := words[f.word]; dup {
+			return nil, fmt.Errorf("tunnel #%d: the word is the one of tunnel #%d; each tunnel needs its own", i+1, first)
+		}
+		words[f.word] = i + 1
+		if o.command == "connect" {
+			if first, dup := listens[f.endpoint]; dup {
+				return nil, fmt.Errorf("tunnel #%d: listen %s is the one of tunnel #%d; each tunnel needs its own", i+1, f.endpoint, first)
+			}
+			listens[f.endpoint] = i + 1
+		}
+	}
+	return o, nil
+}
+
+// check validates one tunnel for command and puts its parts in the form the
+// rest of the program uses; for "serve" without a word it makes one up.
+func (f *forward) check(command, server string) error {
+	f.name = strings.TrimSpace(f.name)
+	var err error
+	if command == "serve" {
+		if f.name == "" {
+			return errors.New("serve needs a name for the tunnel, shown in the server's console: --name \"Office SSH\", or name = \"...\" in the config file")
+		}
+		if f.word == "" { // made up here, and printed once it is being served
+			if f.word, err = pfrelay.NewWord(); err != nil {
+				return err
+			}
+			f.generated = true
+		}
+		if isStdio(f.endpoint) {
+			f.endpoint = "-"
+		} else if f.endpoint, err = hostPort(f.endpoint, "target"); err != nil {
+			return err
+		}
+	} else if isStdio(f.endpoint) {
+		f.endpoint = "-"
 	} else {
-		if o.endpoint, err = hostPort(o.endpoint, "listen address"); err != nil {
-			return nil, err
+		if f.endpoint, err = hostPort(f.endpoint, "listen address"); err != nil {
+			return err
 		}
 	}
-	if o.ca != "" && o.insecure {
-		return nil, errors.New("--ca and -k contradict each other: trust the CA, or skip the check")
-	}
-	if o.clientToken != "" {
-		if err := pfrelay.CheckClientToken(o.clientToken); err != nil {
-			return nil, err
+	if f.clientToken != "" {
+		if err := pfrelay.CheckClientToken(f.clientToken); err != nil {
+			return err
 		}
 	}
 	// NewClient checks the server URL and the word, before any network use.
-	if _, err := pfrelay.NewClient(o.server, o.word, nil); err != nil {
-		return nil, err
+	if _, err := pfrelay.NewClient(server, f.word, nil); err != nil {
+		return err
 	}
-	return o, nil
+	f.word, err = pfrelay.NormalizeWord(f.word) // so the same word twice is seen
+	return err
 }
 
 // load fills the options from a config file. Unknown keys are errors, so a
@@ -352,7 +426,11 @@ func (o *options) load(path string) error {
 	if o.ca = fc.CA; o.ca != "" && !filepath.IsAbs(o.ca) {
 		o.ca = filepath.Join(filepath.Dir(path), o.ca) // relative to the config file
 	}
-	if fc.ServeToken != "" || fc.ClientToken != "" {
+	holdsToken := fc.ServeToken != "" || fc.ClientToken != ""
+	for _, ft := range fc.Tunnels {
+		holdsToken = holdsToken || ft.ClientToken != ""
+	}
+	if holdsToken {
 		if info, err := os.Stat(path); err == nil && info.Mode().Perm()&0o004 != 0 {
 			fmt.Fprintf(os.Stderr, "warning: %s holds a token and is readable by every user; consider chmod 600\n", path)
 		}
@@ -363,10 +441,43 @@ func (o *options) load(path string) error {
 		}
 		return nil
 	}
-	o.endpoint = fc.Listen
 	what := "listen"
 	if o.command == "serve" {
-		o.endpoint, what = fc.Target, "target"
+		what = "target"
+	}
+	if len(fc.Tunnels) > 0 {
+		for key, value := range map[string]string{"word": fc.Word, "target": fc.Target, "listen": fc.Listen, "name": fc.Name} {
+			if value != "" {
+				return fmt.Errorf("config %s: %s is given at the top and there are [[tunnel]] tables; put it in the table of the tunnel it belongs to", path, key)
+			}
+		}
+		if o.server == "" {
+			return fmt.Errorf("config %s: server is missing; '%s' needs it", path, o.command)
+		}
+		for i, ft := range fc.Tunnels {
+			f := forward{word: ft.Word, endpoint: ft.Listen, name: ft.Name, clientToken: ft.ClientToken}
+			if o.command == "serve" {
+				f.endpoint = ft.Target
+			}
+			if f.endpoint == "" { // a tunnel for the other command
+				continue
+			}
+			if f.clientToken == "" {
+				f.clientToken = o.clientToken
+			}
+			if o.command == "connect" && f.word == "" {
+				return fmt.Errorf("config %s: tunnel #%d: word is missing; 'connect' needs it", path, i+1)
+			}
+			o.many = append(o.many, f)
+		}
+		if len(o.many) == 0 {
+			return fmt.Errorf("config %s: no [[tunnel]] has a %s; '%s' needs one", path, what, o.command)
+		}
+		return nil
+	}
+	o.endpoint = fc.Listen
+	if o.command == "serve" {
+		o.endpoint = fc.Target
 	}
 	for key, value := range map[string]string{"server": o.server, what: o.endpoint} {
 		if value == "" {
@@ -391,7 +502,8 @@ func run(args []string) error {
 		}
 		return err
 	}
-	stdio := o.endpoint == "-"
+	fwds := o.forwards()
+	stdio := o.endpoint == "-" // never with several tunnels
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -407,23 +519,32 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	client, err := prog.NewClient(o.server, o.word, tlsConfig)
-	if err != nil {
-		return err
+	// One client per tunnel. Each logs under its tunnel's label, so the
+	// lines of several tunnels can be told apart, and one tunnel's lines
+	// read the same whether it runs alone or with others.
+	clients := make([]*pfrelay.Client, len(fwds))
+	for i, f := range fwds {
+		client, err := prog.NewClient(o.server, f.word, tlsConfig)
+		if err != nil {
+			return err
+		}
+		// Over QUIC this closes the connection to the hub on the way out,
+		// after what was sent last (an err, an unregister) has had its
+		// moment to arrive (§13.5); otherwise the hub holds a dead
+		// connection until its idle timeout, against its limit per address
+		// (§13.8).
+		defer client.Close()
+		client.Name, client.ClientToken, client.Agent = f.name, f.clientToken, prog.Name+" "+version
+		if o.command == "serve" || o.command == "server-version" {
+			client.ServeToken = o.serveToken
+		}
+		prefix := "[" + client.Label() + "] " // letters, digits and a dash: nothing a format would read
+		client.Logf = func(format string, args ...any) { log.Printf(prefix+format, args...) }
+		clients[i] = client
 	}
-	// Over QUIC this closes the connection to the hub on the way out,
-	// after what was sent last (an err, an unregister) has had its moment
-	// to arrive (§13.5); otherwise the hub holds a dead connection until
-	// its idle timeout, against its limit per address (§13.8).
-	defer client.Close()
-	client.Name, client.ClientToken, client.Agent = o.name, o.clientToken, prog.Name+" "+version
-	client.Logf = log.Printf
-	if o.command == "serve" {
-		client.ServeToken = o.serveToken
-	}
+	client := clients[0]
 
 	if o.command == "server-version" {
-		client.ServeToken = o.serveToken
 		info, err := client.Probe(ctx)
 		if err != nil {
 			return err
@@ -447,16 +568,26 @@ func run(args []string) error {
 		fmt.Printf("token:   %s\n", info.Token)
 		return nil
 	}
+	// In an error that ends a run of several tunnels, say whose it is.
+	whose := func(i int, err error) error {
+		if err != nil && len(fwds) > 1 {
+			return fmt.Errorf("tunnel %s: %w", clients[i].Label(), err)
+		}
+		return err
+	}
 	if o.command == "serve" {
-		if o.generated {
+		for _, f := range fwds {
+			if !f.generated {
+				continue
+			}
 			listen := "<listen>"
 			if stdio {
 				listen = "stdio"
 			}
-			if o.clientToken != "" {
+			if f.clientToken != "" {
 				listen += " --client-token <the client token>"
 			}
-			log.Printf("word: %s   (connect with: %s connect %s %s %s)", o.word, prog.Name, o.server, o.word, listen)
+			log.Printf("word: %s   (connect with: %s connect %s %s %s)", f.word, prog.Name, o.server, f.word, listen)
 		}
 		if o.serveToken == "" {
 			log.Printf("no serve token: registering anonymously, which the server must allow")
@@ -469,11 +600,16 @@ func run(args []string) error {
 			}
 			return err
 		}
-		err := client.Serve(ctx, o.endpoint)
-		if err != nil && o.serveToken == "" && err.Error() == "access denied" {
-			return errors.New("access denied: this server does not allow serving without a serve token; give --serve-token, set $PF_SERVE_TOKEN, or put serve_token in the config file")
-		}
-		return err
+		// A tunnel the server refuses outright is a mistake, and it stops
+		// the others with it rather than leave a run that is half of what
+		// was asked for.
+		return together(ctx, len(fwds), func(ctx context.Context, i int) error {
+			err := clients[i].Serve(ctx, fwds[i].endpoint)
+			if err != nil && o.serveToken == "" && err.Error() == "access denied" {
+				err = errors.New("access denied: this server does not allow serving without a serve token; give --serve-token, set $PF_SERVE_TOKEN, or put serve_token in the config file")
+			}
+			return whose(i, err)
+		})
 	}
 	if stdio {
 		// One connection for one caller, such as ssh: fail at once. Stderr
@@ -488,22 +624,61 @@ func run(args []string) error {
 		}
 		return err
 	}
-	// Listen whether or not the tunnel is up yet, and keep listening when
-	// it goes away: each connection is carried if it can be at that moment.
-	ln, err := net.Listen("tcp", o.endpoint)
-	if err != nil {
-		return err
+	// Listen whether or not the tunnels are up yet, and keep listening when
+	// they go away: each connection is carried if it can be at that moment.
+	lns := make([]net.Listener, len(fwds))
+	closeAll := func() {
+		for _, ln := range lns {
+			if ln != nil {
+				_ = ln.Close()
+			}
+		}
+	}
+	for i, f := range fwds {
+		if lns[i], err = net.Listen("tcp", f.endpoint); err != nil {
+			closeAll()
+			return whose(i, err)
+		}
 	}
 	// A server too old for what was asked is a mistake to report now, not
 	// something to wait out.
-	var tooOld *pfrelay.ProtoError
-	if err := client.Check(ctx); errors.As(err, &tooOld) {
-		_ = ln.Close()
+	if err := together(ctx, len(fwds), func(ctx context.Context, i int) error {
+		var tooOld *pfrelay.ProtoError
+		if err := clients[i].Check(ctx); errors.As(err, &tooOld) {
+			return whose(i, err)
+		}
+		return nil
+	}); err != nil {
+		closeAll()
 		return err
 	}
-	log.Printf("listening on %s", ln.Addr())
-	go client.Watch(ctx)
-	return client.Connect(ctx, ln)
+	for i, c := range clients {
+		c.Logf("listening on %s", lns[i].Addr())
+		go c.Watch(ctx)
+	}
+	return together(ctx, len(fwds), func(ctx context.Context, i int) error {
+		return whose(i, clients[i].Connect(ctx, lns[i]))
+	})
+}
+
+// together runs fn for 0 to n-1 at once and waits for all of them. The
+// first to fail stops the others, through their context, and its error is
+// the result.
+func together(ctx context.Context, n int, fn func(ctx context.Context, i int) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	errs := make(chan error, n)
+	for i := range n {
+		go func() { errs <- fn(ctx, i) }()
+	}
+	var first error
+	for range n {
+		if err := <-errs; err != nil && first == nil {
+			first = err
+			cancel()
+		}
+	}
+	return first
 }
 
 // trust decides how the server's certificate is checked: normally, not at

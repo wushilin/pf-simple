@@ -124,4 +124,57 @@ serve_token = "` + token + `"
 	fails("listen is missing", "connect", "-c", path)
 	write("server = \"https://relay.example.com/\"\nlisten = \"2222\"\n")
 	fails("word is missing", "connect", "-c", path)
+
+	// Several tunnels in one file: each command takes the tables with its key.
+	const head = "server = \"https://relay.example.com/\"\nserve_token = \"" + token + "\"\nclient_token = \"hunter22\"\n"
+	write(head + `
+[[tunnel]]
+word = "K3F9-x2mq-7hpa"
+target = "22"
+listen = "2222"
+name = "Office SSH"
+
+[[tunnel]]
+word = "aaaa-bbbb-cccc"
+target = "10.0.0.6:5432"
+name = "DB"
+client_token = "another-one"
+
+[[tunnel]]
+word = "dddd-eeee-ffff"
+listen = "0.0.0.0:8080"
+`)
+	o = ok("serve", "-c", path)
+	if len(o.many) != 2 || o.serveToken != token ||
+		o.many[0] != (forward{word: "k3f9-x2mq-7hpa", endpoint: "127.0.0.1:22", name: "Office SSH", clientToken: "hunter22"}) ||
+		o.many[1] != (forward{word: "aaaa-bbbb-cccc", endpoint: "10.0.0.6:5432", name: "DB", clientToken: "another-one"}) {
+		t.Fatalf("serve -c with tunnels = %+v", o.many)
+	}
+	o = ok("connect", "-c", path)
+	if len(o.many) != 2 || o.many[0].endpoint != "127.0.0.1:2222" || o.many[1].endpoint != "0.0.0.0:8080" || o.many[1].word != "dddd-eeee-ffff" {
+		t.Fatalf("connect -c with tunnels = %+v", o.many)
+	}
+	if got := o.forwards(); len(got) != 2 {
+		t.Fatalf("forwards = %+v", got)
+	}
+	// serve makes up the words that are left out, one each.
+	write(head + "[[tunnel]]\ntarget = \"22\"\nname = \"a\"\n[[tunnel]]\ntarget = \"23\"\nname = \"b\"\n")
+	if o = ok("serve", "-c", path); !o.many[0].generated || !o.many[1].generated || o.many[0].word == o.many[1].word {
+		t.Fatalf("serve -c without words = %+v", o.many)
+	}
+	fails("no [[tunnel]] has a listen", "connect", "-c", path)
+	write(head + "word = \"k3f9-x2mq-7hpa\"\n[[tunnel]]\ntarget = \"22\"\nname = \"a\"\n")
+	fails("word is given at the top", "serve", "-c", path)
+	write(head + "[[tunnel]]\ntarget = \"22\"\n")
+	fails("tunnel #1: serve needs a name", "serve", "-c", path)
+	write(head + "[[tunnel]]\nlisten = \"2222\"\n")
+	fails("tunnel #1: word is missing", "connect", "-c", path)
+	write(head + "[[tunnel]]\nword = \"k3f9-x2mq-7hpa\"\nlisten = \"stdio\"\n")
+	fails("tunnel #1: stdio", "connect", "-c", path)
+	write(head + "[[tunnel]]\nword = \"k3f9-x2mq-7hpa\"\nlisten = \"2222\"\n[[tunnel]]\nword = \"K3F9-X2MQ-7HPA\"\nlisten = \"2223\"\n")
+	fails("tunnel #2: the word is the one of tunnel #1", "connect", "-c", path)
+	write(head + "[[tunnel]]\nword = \"k3f9-x2mq-7hpa\"\nlisten = \"2222\"\n[[tunnel]]\nword = \"aaaa-bbbb-cccc\"\nlisten = \"127.0.0.1:2222\"\n")
+	fails("tunnel #2: listen 127.0.0.1:2222 is the one of tunnel #1", "connect", "-c", path)
+	write(head + "[[tunnel]]\nword = \"k3f9-x2mq-7hpa\"\nlisten = \"2222\"\nnmae = \"typo\"\n")
+	fails("unknown keys: tunnel.nmae", "connect", "-c", path)
 }

@@ -646,6 +646,40 @@ client_token = "..."             # optional, both commands; or $PF_CLIENT_TOKEN
 listen = "2222"                  # for: pf-client connect -c client.toml
 ```
 
+One `pf-client` can carry several tunnels through the same server: give
+each its own `[[tunnel]]` table, with `word`, `target` or `listen`, `name`
+and optionally `client_token`, and keep what they share at the top. `serve
+-c` serves every table that has a `target`, `connect -c` listens for every
+table that has a `listen`, and each leaves the other tables alone, so one
+file still does for both machines:
+
+```toml
+server = "https://relay.example.com/"
+serve_token = "..."
+
+[[tunnel]]
+word = "k3f9-x2mq-7hpa"
+name = "Office SSH"
+target = "192.168.44.132:22"
+listen = "2222"
+
+[[tunnel]]
+word = "p7wd-4nrc-m2ku"
+name = "Office DB"
+target = "192.168.44.140:5432"
+listen = "5432"
+client_token = "..."             # this tunnel's own; the top-level one is the default
+```
+
+The tunnels are independent: each registers, reconnects and counts its
+connections by itself, and each line of the log starts with the tunnel it
+is about. A table cannot use `stdio`, two tables cannot share a word or a
+listen address, and `word`, `target`, `listen` and `name` cannot also be
+given at the top. If the server refuses one tunnel outright at the start (a
+word that belongs to another token), the whole run stops with that error.
+On the wire nothing is new: each tunnel is an ordinary one, so this works
+with any server.
+
 Without `-k`, a certificate that does not verify (self-signed, private CA)
 is shown with its subject and SHA-256 fingerprint, and `pf-client` asks
 whether to trust it; a yes pins that exact certificate for the run. When it
@@ -663,12 +697,25 @@ How it behaves:
 - Whatever breaks, at any point of the chain, every party lets go: the side
   that sees the break at once, the far side after the 30 second idle rule.
   A link that goes silent without closing is noticed after 30 seconds
-  without a keepalive (one is sent every 10). Each client logs the end of
-  every connection with its lifetime, the bytes each way, and the hop that
-  broke, named the same at both ends:
+  without a keepalive (one is sent every 10).
+- Both clients and the server log every connection when it opens and when
+  it closes, under the tunnel it belongs to (the first group of its word)
+  and with the same connection id in all three logs. Each line ends with
+  how many connections that tunnel carries now and how many it has carried
+  in all: since the program started for a client, since the tunnel was
+  registered for the server. The closing line has the lifetime, the bytes
+  each way, and why it ended; the clients name the hop that broke, the same
+  at both ends.
 
   ```
-  connection 61578a5b closed after 2h3m10s: app->target 86 B, target->app 3.0 MiB; the target reset its connection to pf-client serve
+  # pf-client serve
+  [k3f9-…] connection 61578a5b opened: tunnel -> 192.168.44.132:22; 2 active, 12 total
+  [k3f9-…] connection 61578a5b closed after 2h3m10s: app->target 86 B, target->app 3.0 MiB; the target reset its connection to pf-client serve; 1 active, 12 total
+  # pf-client connect
+  [k3f9-…] connection 61578a5b opened: 127.0.0.1:50412 -> tunnel k3f9-…; 2 active, 12 total
+  # pf-simple
+  relay: k3f9-… "Office SSH": connection 61578a5b opened: 203.0.113.7:50413 -> 198.51.100.9:41822; 2 active, 12 total
+  relay: k3f9-… "Office SSH": connection 61578a5b closed after 2h3m10s: app->target 86 B, target->app 3.0 MiB; closed; 1 active, 12 total
   ```
 
 - Each forwarded TCP connection is one WebSocket from each side, joined at
