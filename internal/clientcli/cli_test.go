@@ -124,57 +124,163 @@ serve_token = "` + token + `"
 	fails("listen is missing", "connect", "-c", path)
 	write("server = \"https://relay.example.com/\"\nlisten = \"2222\"\n")
 	fails("word is missing", "connect", "-c", path)
+}
 
-	// Several tunnels in one file: each command takes the tables with its key.
-	const head = "server = \"https://relay.example.com/\"\nserve_token = \"" + token + "\"\nclient_token = \"hunter22\"\n"
-	write(head + `
-[[tunnel]]
+const exchangeConfig = `[[exchange]]
+id = "office"
+endpoint = "https://relay.example.com/path/"
+serve_token = "` + token + `"
+`
+
+const serveConfig = `[[serve]]
+exchange_id = "office"
 word = "K3F9-x2mq-7hpa"
-target = "22"
-listen = "2222"
 name = "Office SSH"
+target = "22"
+client_token = "hunter22"
+`
 
-[[tunnel]]
-word = "aaaa-bbbb-cccc"
-target = "10.0.0.6:5432"
-name = "DB"
-client_token = "another-one"
+const connectConfig = `[[connect]]
+exchange_id = "office"
+word = "k3f9-x2mq-7hpa"
+bind_addr = "2222"
+`
 
-[[tunnel]]
-word = "dddd-eeee-ffff"
-listen = "0.0.0.0:8080"
-`)
-	o = ok("serve", "-c", path)
-	if len(o.many) != 2 || o.serveToken != token ||
-		o.many[0] != (forward{word: "k3f9-x2mq-7hpa", endpoint: "127.0.0.1:22", name: "Office SSH", clientToken: "hunter22"}) ||
-		o.many[1] != (forward{word: "aaaa-bbbb-cccc", endpoint: "10.0.0.6:5432", name: "DB", clientToken: "another-one"}) {
-		t.Fatalf("serve -c with tunnels = %+v", o.many)
+func parseConfig(t *testing.T, command, body string) (*options, error) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "client.toml")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	o = ok("connect", "-c", path)
-	if len(o.many) != 2 || o.many[0].endpoint != "127.0.0.1:2222" || o.many[1].endpoint != "0.0.0.0:8080" || o.many[1].word != "dddd-eeee-ffff" {
-		t.Fatalf("connect -c with tunnels = %+v", o.many)
+	return parse([]string{command, "-c", path}, "env-serve-token", "env-client-token", io.Discard)
+}
+
+func TestUnifiedConfig(t *testing.T) {
+	body := exchangeConfig + `[[exchange]]
+id = "second"
+endpoint = "https://hub2.example.com/"
+transport = "websocket"
+insecure = true
+` + serveConfig + connectConfig + `[[connect]]
+exchange_id = "second"
+word = "k3f9-x2mq-7hpa"
+bind_type = "sock"
+bind_addr = "/tmp/sockets/../test.sock"
+`
+	for command, want := range map[string][]string{
+		"serve": {"serve #1"}, "connect": {"connect #1", "connect #2"}, "run": {"serve #1", "connect #1", "connect #2"},
+	} {
+		o, err := parseConfig(t, command, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, j := range o.jobs {
+			got = append(got, j.table)
+			if j.exchange.transport != "websocket" || j.word != "k3f9-x2mq-7hpa" {
+				t.Fatalf("defaults and word normalization: %+v", j)
+			}
+			switch j.table {
+			case "serve #1":
+				if j.serveToken != token || j.clientToken != "hunter22" || j.endpoint != "127.0.0.1:22" {
+					t.Fatalf("serve: %+v", j)
+				}
+			case "connect #1":
+				if j.network != "tcp" || j.endpoint != "127.0.0.1:2222" || j.clientToken != "" || j.serveToken != "" {
+					t.Fatalf("network connect: %+v", j)
+				}
+			case "connect #2":
+				if j.network != "unix" || j.endpoint != "/tmp/test.sock" || j.mode != 0o600 || !j.exchange.Insecure {
+					t.Fatalf("socket connect: %+v", j)
+				}
+			}
+		}
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Fatalf("%s selected %v, want %v", command, got, want)
+		}
 	}
-	if got := o.forwards(); len(got) != 2 {
-		t.Fatalf("forwards = %+v", got)
+	for _, override := range []string{"", strings.Repeat("a", 32)} {
+		o, err := parseConfig(t, "serve", exchangeConfig+serveConfig+"serve_token = \""+override+"\"\n")
+		if err != nil || o.jobs[0].serveToken != override {
+			t.Fatalf("override: %v, %v", o, err)
+		}
 	}
-	// serve makes up the words that are left out, one each.
-	write(head + "[[tunnel]]\ntarget = \"22\"\nname = \"a\"\n[[tunnel]]\ntarget = \"23\"\nname = \"b\"\n")
-	if o = ok("serve", "-c", path); !o.many[0].generated || !o.many[1].generated || o.many[0].word == o.many[1].word {
-		t.Fatalf("serve -c without words = %+v", o.many)
+	o, err := parseConfig(t, "connect", exchangeConfig+strings.Replace(connectConfig, `"2222"`, `"/tmp/test.sock"`, 1)+"bind_type = \"sock\"\nbind_mode = \"0660\"\n")
+	if err != nil || o.jobs[0].mode != 0o660 {
+		t.Fatalf("bind mode: %v, %v", o, err)
 	}
-	fails("no [[tunnel]] has a listen", "connect", "-c", path)
-	write(head + "word = \"k3f9-x2mq-7hpa\"\n[[tunnel]]\ntarget = \"22\"\nname = \"a\"\n")
-	fails("word is given at the top", "serve", "-c", path)
-	write(head + "[[tunnel]]\ntarget = \"22\"\n")
-	fails("tunnel #1: serve needs a name", "serve", "-c", path)
-	write(head + "[[tunnel]]\nlisten = \"2222\"\n")
-	fails("tunnel #1: word is missing", "connect", "-c", path)
-	write(head + "[[tunnel]]\nword = \"k3f9-x2mq-7hpa\"\nlisten = \"stdio\"\n")
-	fails("tunnel #1: stdio", "connect", "-c", path)
-	write(head + "[[tunnel]]\nword = \"k3f9-x2mq-7hpa\"\nlisten = \"2222\"\n[[tunnel]]\nword = \"K3F9-X2MQ-7HPA\"\nlisten = \"2223\"\n")
-	fails("tunnel #2: the word is the one of tunnel #1", "connect", "-c", path)
-	write(head + "[[tunnel]]\nword = \"k3f9-x2mq-7hpa\"\nlisten = \"2222\"\n[[tunnel]]\nword = \"aaaa-bbbb-cccc\"\nlisten = \"127.0.0.1:2222\"\n")
-	fails("tunnel #2: listen 127.0.0.1:2222 is the one of tunnel #1", "connect", "-c", path)
-	write(head + "[[tunnel]]\nword = \"k3f9-x2mq-7hpa\"\nlisten = \"2222\"\nnmae = \"typo\"\n")
-	fails("unknown keys: tunnel.nmae", "connect", "-c", path)
+	original := prog
+	t.Cleanup(func() { prog = original })
+	prog.Name, prog.Transport = "pf-client-quic", "quic"
+	o, err = parseConfig(t, "run", exchangeConfig+serveConfig)
+	if err != nil || o.jobs[0].exchange.transport != "quic" {
+		t.Fatalf("QUIC default: %v, %v", o, err)
+	}
+	if _, err := parseConfig(t, "run", exchangeConfig+"transport = \"websocket\"\n"+serveConfig); err == nil || !strings.Contains(err.Error(), `exchange "office" uses websocket; use pf-client`) {
+		t.Fatalf("QUIC transport mismatch: %v", err)
+	}
+}
+
+func TestUnifiedConfigValidation(t *testing.T) {
+	if _, err := parse([]string{"run"}, "", "", io.Discard); err == nil || !strings.Contains(err.Error(), "run -c") {
+		t.Fatalf("run without a config: %v", err)
+	}
+	for _, key := range []string{"server", "word", "target", "listen", "name", "serve_token", "client_token", "ca", "insecure"} {
+		value := `""`
+		if key == "insecure" {
+			value = "false"
+		}
+		if _, err := parseConfig(t, "run", key+" = "+value+"\n"+exchangeConfig+serveConfig); err == nil || !strings.Contains(err.Error(), "top-level key "+key) {
+			t.Errorf("mixed %s: %v", key, err)
+		}
+	}
+	socket := strings.Replace(connectConfig, `"2222"`, `"/tmp/test.sock"`, 1) + "bind_type = \"sock\"\n"
+	for _, tt := range []struct {
+		name, command, body, want string
+	}{
+		{"flat run", "run", "server = \"https://example.org\"\n", "'run' needs"},
+		{"empty run", "run", exchangeConfig, "'run' needs"},
+		{"empty serve", "serve", exchangeConfig + connectConfig, "'serve' needs"},
+		{"empty connect", "connect", exchangeConfig + serveConfig, "'connect' needs"},
+		{"bad id", "run", strings.Replace(exchangeConfig, `id = "office"`, `id = "bad/id"`, 1), "exchange #1: id"},
+		{"duplicate id", "run", exchangeConfig + exchangeConfig, "exchange #2: duplicate id"},
+		{"endpoint required", "run", "[[exchange]]\nid = \"x\"\n", "exchange #1: endpoint"},
+		{"invalid URL", "run", strings.Replace(exchangeConfig, "https://", "http://", 1), "exchange #1: invalid server URL"},
+		{"transport mismatch", "run", exchangeConfig + "transport = \"quic\"\n", `exchange "office" uses quic; use pf-client-quic`},
+		{"bad transport", "run", exchangeConfig + "transport = \"udp\"\n", "exchange #1: invalid transport"},
+		{"CA conflict", "run", exchangeConfig + "ca = \"ca.pem\"\ninsecure = true\n", "exchange #1: ca and insecure"},
+		{"relative CA", "run", exchangeConfig + "ca = \"ca.pem\"\n", "ca.pem"},
+		{"exchange token", "run", strings.Replace(exchangeConfig, token, "short", 1), "exchange #1: the serve token"},
+		{"serve token", "run", exchangeConfig + serveConfig + "serve_token = \"short\"\n", "serve #1: the serve token"},
+		{"serve client token", "run", exchangeConfig + strings.Replace(serveConfig, "hunter22", "short", 1), "serve #1: the client token"},
+		{"connect client token", "run", exchangeConfig + socket + "client_token = \"short\"\n", "connect #1: the client token"},
+		{"missing reference", "run", exchangeConfig + strings.Replace(serveConfig, `exchange_id = "office"`, "", 1), "serve #1: exchange_id"},
+		{"unknown exchange", "run", strings.Replace(exchangeConfig+connectConfig, `exchange_id = "office"`, `exchange_id = "none"`, 1), "connect #1: exchange_id"},
+		{"missing serve word", "run", exchangeConfig + strings.Replace(serveConfig, `word = "K3F9-x2mq-7hpa"`, "", 1), "serve #1: word is missing"},
+		{"missing connect word", "run", exchangeConfig + strings.Replace(connectConfig, `word = "k3f9-x2mq-7hpa"`, "", 1), "connect #1: word is missing"},
+		{"invalid word", "run", exchangeConfig + strings.Replace(connectConfig, "k3f9-x2mq-7hpa", "bad", 1), "connect #1: the word"},
+		{"duplicate serve word", "run", exchangeConfig + serveConfig + strings.ToLower(serveConfig), "serve #2: duplicate word"},
+		{"duplicate connect word", "run", exchangeConfig + connectConfig + strings.Replace(connectConfig, "2222", "2223", 1), "connect #2: duplicate word"},
+		{"duplicate network bind", "run", exchangeConfig + connectConfig + strings.NewReplacer("k3f9-x2mq-7hpa", "aaaa-bbbb-cccc", "2222", "127.0.0.1:2222").Replace(connectConfig), "connect #2: duplicate bind_addr"},
+		{"duplicate socket bind", "run", exchangeConfig + socket + strings.NewReplacer("k3f9-x2mq-7hpa", "aaaa-bbbb-cccc", "/tmp/test.sock", "/tmp/a/../test.sock").Replace(socket), "connect #2: duplicate bind_addr"},
+		{"bind type", "run", exchangeConfig + connectConfig + "bind_type = \"udp\"\n", "connect #1: invalid bind_type"},
+		{"bind mode on network", "run", exchangeConfig + connectConfig + "bind_mode = \"0600\"\n", "connect #1: bind_mode requires"},
+		{"bad octal", "run", exchangeConfig + socket + "bind_mode = \"0899\"\n", "connect #1: bind_mode must be"},
+		{"bad bind mode type", "run", exchangeConfig + socket + "bind_mode = 600\n", "connect.bind_mode"},
+		{"relative socket", "run", exchangeConfig + strings.Replace(socket, "/tmp/test.sock", "test.sock", 1), "connect #1: bind_addr must be an absolute"},
+		{"stdio serve", "run", exchangeConfig + strings.Replace(serveConfig, `"22"`, `"stdio"`, 1), "serve #1: stdio"},
+		{"stdio connect", "run", exchangeConfig + strings.Replace(socket, `"/tmp/test.sock"`, `"-"`, 1), "connect #1: stdio"},
+		{"serve name", "run", exchangeConfig + strings.Replace(serveConfig, `name = "Office SSH"`, "", 1), "serve #1: serve needs a name"},
+		{"serve target", "run", exchangeConfig + strings.Replace(serveConfig, `"22"`, `"/tmp/target.sock"`, 1), "serve #1: invalid target"},
+		{"missing bind", "run", exchangeConfig + strings.Replace(connectConfig, `bind_addr = "2222"`, "", 1), "connect #1: bind_addr is missing"},
+		{"invalid bind", "run", exchangeConfig + strings.Replace(connectConfig, `"2222"`, `"host:0"`, 1), "connect #1: invalid listen address"},
+		{"unknown key", "serve", exchangeConfig + serveConfig + connectConfig + connectConfig + "bnd_type = \"sock\"\n", "connect #2: connect.bnd_type"},
+		{"old format", "run", "[[tunnel]]\nword = \"aaaa-bbbb-cccc\"\n", "unknown keys: tunnel"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := parseConfig(t, tt.command, tt.body); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("got %v, want error containing %q", err, tt.want)
+			}
+		})
+	}
 }

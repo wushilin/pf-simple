@@ -40,21 +40,4 @@ listen = "2222"
 # Skip the check of the server's certificate (like -k).
 # insecure = false
 
-# Several tunnels in one run: instead of word, target, listen and name
-# above, give each tunnel a [[tunnel]] table. server, serve_token, ca and
-# insecure stay at the top and are shared; client_token at the top is for
-# the tables that give none. serve uses every table with a target, connect
-# every table with a listen. Not for stdio.
-#
-# [[tunnel]]
-# word = "k3f9-x2mq-7hpa"
-# name = "Office SSH"
-# target = "192.168.44.132:22"
-# listen = "2222"
-#
-# [[tunnel]]
-# word = "p7wd-4nrc-m2ku"
-# name = "Office DB"
-# target = "192.168.44.140:5432"
-# listen = "5432"
-# client_token = "only for this tunnel"
+# For several tunnels or relay servers, see pf-client.multi.example.toml.

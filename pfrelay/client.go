@@ -909,9 +909,19 @@ func (c *Client) Connect(ctx context.Context, ln net.Listener) error {
 			}
 			return err
 		}
-		go func() {
-			_ = c.carry(ctx, conn.(*net.TCPConn), conn.RemoteAddr().String())
-		}()
+		from := "unknown address"
+		if addr := conn.LocalAddr(); addr != nil && addr.Network() == "unix" {
+			from = "unix:" + addr.String()
+		} else if addr := conn.RemoteAddr(); addr != nil {
+			from = addr.String()
+		}
+		local, ok := conn.(HalfCloser)
+		if !ok {
+			_ = conn.Close()
+			c.logf("connection from %s refused: %T does not support CloseWrite", from, conn)
+			continue
+		}
+		go func() { _ = c.carry(ctx, local, from) }()
 	}
 }
 

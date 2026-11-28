@@ -646,39 +646,49 @@ client_token = "..."             # optional, both commands; or $PF_CLIENT_TOKEN
 listen = "2222"                  # for: pf-client connect -c client.toml
 ```
 
-One `pf-client` can carry several tunnels through the same server: give
-each its own `[[tunnel]]` table, with `word`, `target` or `listen`, `name`
-and optionally `client_token`, and keep what they share at the top. `serve
--c` serves every table that has a `target`, `connect -c` listens for every
-table that has a `listen`, and each leaves the other tables alone, so one
-file still does for both machines:
+### Multi-tunnel client configuration
 
-```toml
-server = "https://relay.example.com/"
-serve_token = "..."
+Use [the multi-tunnel config example](pf-client.multi.example.toml) to
+serve and connect through one or more relay servers in one process.
 
-[[tunnel]]
-word = "k3f9-x2mq-7hpa"
-name = "Office SSH"
-target = "192.168.44.132:22"
-listen = "2222"
-
-[[tunnel]]
-word = "p7wd-4nrc-m2ku"
-name = "Office DB"
-target = "192.168.44.140:5432"
-listen = "5432"
-client_token = "..."             # this tunnel's own; the top-level one is the default
+```sh
+pf-client run -c client.multi.toml       # start every serve and connect
+pf-client serve -c client.multi.toml     # start every serve
+pf-client connect -c client.multi.toml   # start every connect
 ```
 
-The tunnels are independent: each registers, reconnects and counts its
-connections by itself, and each line of the log starts with the tunnel it
-is about. A table cannot use `stdio`, two tables cannot share a word or a
-listen address, and `word`, `target`, `listen` and `name` cannot also be
-given at the top. If the server refuses one tunnel outright at the start (a
-word that belongs to another token), the whole run stops with that error.
-On the wire nothing is new: each tunnel is an ordinary one, so this works
-with any server.
+- Each `[[exchange]]` defines an HTTPS relay endpoint and has a unique
+  `id` of 1–32 ASCII letters, digits, underscores, dots or hyphens.
+  `transport` defaults to the binary's transport. Use `pf-client` for
+  `websocket` and `pf-client-quic` for `quic`. Set `ca` to a PEM file
+  (relative to the config file) or set `insecure = true` to skip
+  certificate verification.
+- Each `[[serve]]` references an `exchange_id` and requires a fixed
+  `word`, a `name` and a TCP `target`. It uses the exchange's
+  `serve_token` by default. Set `serve_token` on the serve to override
+  it, or set it to an empty string for anonymous registration where
+  the relay allows it.
+- Each `[[connect]]` references an `exchange_id` and requires a
+  `word` and a unique `bind_addr`. The default `bind_type = "network"`
+  takes a TCP address or a port alone for loopback. Use
+  `bind_type = "sock"` with an absolute Unix socket path and an
+  optional octal `bind_mode` string (default `"0600"`). The client
+  replaces stale sockets, refuses active sockets and existing files,
+  and removes its socket on shutdown.
+- Set `client_token` on a serve and on each matching connect that needs
+  access. Put tokens in the multi-tunnel file itself and use
+  `chmod 600` to restrict access. Use the flat file for
+  `server-version -c`, and the CLI or a flat file for stdio.
+
+Keep flat keys and multi-tunnel tables in separate files. Within an exchange,
+a word can appear once in `[[serve]]` and once in `[[connect]]`, so both roles
+can run in the same file. The client opens all selected listeners before
+starting the tunnels and validates the entire file before opening a listener.
+An incompatible protocol discovered during startup or
+an outright refusal of a first registration stops the whole run. Once
+registered, each serve reconnects independently. Startup summaries and
+tunnel logs use the exchange and the shortened word, such as
+`[office k3f9-…]`.
 
 Without `-k`, a certificate that does not verify (self-signed, private CA)
 is shown with its subject and SHA-256 fingerprint, and `pf-client` asks
