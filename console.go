@@ -76,6 +76,7 @@ type consoleSession struct {
 }
 
 type consoleServer struct {
+	probes     probeLimiter // the console's probes of listener targets
 	addr       string
 	host       string
 	password   string
@@ -531,7 +532,14 @@ func (s *consoleServer) handleAddListener(w http.ResponseWriter, r *http.Request
 		writeError(w, statusFor(err), err.Error())
 		return
 	}
-	log.Printf("console: added listener #%d %s -> %s", id, spec.Listen, spec.Target)
+	target := spec.Target
+	if spec.isRelay() {
+		target = "a relay target"
+		if l, err := s.mgr.probeListener(id); err == nil {
+			target = l.target
+		}
+	}
+	log.Printf("console: added listener #%d %s -> %s", id, spec.Listen, target)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(map[string]int{"id": id})

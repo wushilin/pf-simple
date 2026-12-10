@@ -68,6 +68,7 @@ func main() {
 			tenants = cfg.tunnel.tenants
 		}
 		console.tunnels = newTunnelHub(tenants, halfCloseIdleTimeout, mgr.allocID, relayStatePath(cfg.configPath))
+		setLocalHub(console.tunnels)
 		quicHub := newQUICHub(console.tunnels, cfg.configPath)
 		// Before anything listens, so a bad certificate stops the start.
 		console.tls = newTLSManager(cfg.console.addr, cfg.configPath)
@@ -198,9 +199,17 @@ func handleConnection(ctx context.Context, id uint64, start time.Time, client ne
 	defer l.release()
 	l.accepted.Add(1)
 	changes.notify()
-	dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
-	upstream, err := (&net.Dialer{}).DialContext(dialCtx, "tcp", l.target)
-	cancel()
+	var upstream net.Conn
+	var err error
+	if l.relay != nil {
+		dialCtx, cancel := context.WithTimeout(ctx, relayDialTimeout)
+		upstream, err = l.relay.dial(dialCtx, fmt.Sprintf("%s (listener #%d)", client.RemoteAddr(), l.id))
+		cancel()
+	} else {
+		dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
+		upstream, err = (&net.Dialer{}).DialContext(dialCtx, "tcp", l.target)
+		cancel()
+	}
 	if err != nil {
 		if ctx.Err() == nil {
 			l.failed.Add(1)
@@ -213,13 +222,20 @@ func handleConnection(ctx context.Context, id uint64, start time.Time, client ne
 		reject(client)
 		return
 	}
-	servePipe(id, start, client, upstream, l, idleTimeout)
+	servePipe(id, start, client, upstream, l, idleTimeout, true)
 }
 
 // servePipe copies between two connected legs until both directions end, and
-// closes them. Listeners hand it two TCP connections, tunnels two WebSockets.
-// It returns the flow log's record of how the pipe ended.
-func servePipe(id uint64, start time.Time, client, upstream net.Conn, l *listenerStats, idleTimeout time.Duration) (end flowView) {
+// closes them. Listeners hand it two TCP connections, or a TCP connection
+// and a relay leg; the hub hands it two tunnel legs. It returns the flow
+// log's record of how the pipe ended.
+//
+// With abortOnError (listeners), a read or write that fails in either
+// direction ends the whole pipe at once, and each leg's peer is told that
+// it broke: a reset on TCP, a reason on a relay leg. The hub's own pipes
+// keep the protocol's way instead (PROTOCOL.md §8.3): a failure goes on as
+// a half-close first, and its reason when the connection ends.
+func servePipe(id uint64, start time.Time, client, upstream net.Conn, l *listenerStats, idleTimeout time.Duration, abortOnError bool) (end flowView) {
 	defer client.Close()
 	defer upstream.Close()
 	p := pipes.add(id, start, l, client, upstream)
@@ -242,6 +258,7 @@ func servePipe(id uint64, start time.Time, client, upstream net.Conn, l *listene
 	// Each copy direction ends independently. CloseWrite propagates its EOF
 	// without preventing the opposite direction from returning a final response.
 	done := make(chan struct{}, 2)
+	broken := make(chan string, 2)
 	activity := make(chan struct{}, 1)
 	signalActivity := func() {
 		select {
@@ -251,8 +268,8 @@ func servePipe(id uint64, start time.Time, client, upstream net.Conn, l *listene
 	}
 	p.up.activity = signalActivity
 	p.down.activity = signalActivity
-	copyDirection := func(dst, src net.Conn, f *flow) {
-		_ = copyStream(dst, src, f)
+	copyDirection := func(dst, src net.Conn, f *flow, what string) {
+		err := copyStream(dst, src, f)
 		f.finish()
 		if p.interrupted.Load() {
 			done <- struct{}{}
@@ -267,19 +284,37 @@ func servePipe(id uint64, start time.Time, client, upstream net.Conn, l *listene
 			return
 		default:
 		}
+		if err != nil && abortOnError {
+			// Not the clean end of the stream: a half-close would tell the
+			// peer this side finished. End the pipe instead.
+			broken <- what + ": " + pipeErrText(err)
+			done <- struct{}{}
+			return
+		}
 		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
 			_ = cw.CloseWrite()
 		}
 		done <- struct{}{}
 	}
-	go copyDirection(upstream, client, &p.up)
-	go copyDirection(client, upstream, &p.down)
+	go copyDirection(upstream, client, &p.up, "client to target")
+	go copyDirection(client, upstream, &p.down, "target to client")
 
 	completed := 0
 	var timer *time.Timer
 	var timeout <-chan time.Time
 	for completed < 2 {
 		select {
+		case reason := <-broken:
+			// Mark it before the legs close, so the other copy, which the
+			// close wakes, does not report its own failure or half-close.
+			p.failReason.Store(&reason)
+			p.end()
+			abortLeg(client, reason)
+			abortLeg(upstream, reason)
+			if timer != nil {
+				timer.Stop()
+			}
+			return end // the deferred Closes end the other direction
 		case <-done:
 			completed++
 			if completed == 1 {
@@ -317,6 +352,30 @@ func servePipe(id uint64, start time.Time, client, upstream net.Conn, l *listene
 		timer.Stop()
 	}
 	return end
+}
+
+// abortLeg makes the coming Close of a leg say that the connection broke:
+// a TCP reset rather than a FIN, a reason on a relay leg.
+func abortLeg(c net.Conn, reason string) {
+	switch x := c.(type) {
+	case *net.TCPConn:
+		_ = x.SetLinger(0)
+	case interface{ Fail(string) }:
+		x.Fail("the connection broke on the far side (" + reason + ")")
+	}
+}
+
+// pipeErrText is a copy's error as the flow log shows it.
+func pipeErrText(err error) string {
+	var remote *tunnel.RemoteError
+	if errors.As(err, &remote) {
+		return remote.Reason
+	}
+	var op *net.OpError
+	if errors.As(err, &op) && op.Err != nil {
+		return op.Op + ": " + op.Err.Error()
+	}
+	return err.Error()
 }
 
 // copyBuffered moves src to dst through a user-space buffer, counting bytes

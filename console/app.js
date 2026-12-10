@@ -373,9 +373,11 @@ function buildListener(l) {
 
   const actions = el("div", "l-actions");
   const [toggleBtn, toggleLabel] = actionButton("Stop", "", true);
+  const [probeBtn] = actionButton("Probe", "");
+  probeBtn.title = "Check now whether the target can be reached";
   const [editBtn] = actionButton("Edit", "");
   const [delBtn, delLabel] = actionButton("Delete", "danger");
-  actions.append(toggleBtn, editBtn, delBtn);
+  actions.append(probeBtn, toggleBtn, editBtn, delBtn);
   head.appendChild(actions);
 
   const body = el("div", "l-body");
@@ -404,6 +406,7 @@ function buildListener(l) {
     if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggle(); }
   });
   toggleBtn.addEventListener("click", () => onStartStop(l.id));
+  probeBtn.addEventListener("click", () => onProbeListener(l.id, probeBtn));
   editBtn.addEventListener("click", () => openEditor(ui.L.get(l.id).data));
   delBtn.addEventListener("click", () => onDeleteListener(l.id));
 
@@ -884,6 +887,30 @@ function api(path, body) {
   });
 }
 
+// probeText is a probe's answer in one line.
+function probeText(res) {
+  return res.results.map((r) => `${r.ok ? "✓" : "✗"} ${r.via} ${r.ok ? r.ms + " ms" : "— " + r.detail}`).join(" · ");
+}
+
+function probeChips(box, res) {
+  box.replaceChildren(...res.results.map((r) => {
+    const c = el("span", r.ok ? "probe-chip ok" : "probe-chip bad",
+      `${r.ok ? "✓" : "✗"} ${r.via}: ${r.ok ? `${r.detail}, ${r.ms} ms` : r.detail}`);
+    return c;
+  }));
+}
+
+function onProbeListener(id, btn) {
+  const lr = ui.L.get(id);
+  if (!lr) return;
+  btn.disabled = true;
+  api(`api/listeners/${id}/probe`)
+    .then((r) => r.json())
+    .then((res) => toast(`${listenerLabel(lr.data)} → ${res.target}: ${probeText(res)}`, !res.ok))
+    .catch((e) => toast(e.message, true))
+    .finally(() => { btn.disabled = false; });
+}
+
 function listenerLabel(l) {
   return l.name ? `${l.name} [${l.listen}]` : l.listen;
 }
@@ -951,7 +978,18 @@ function openEditor(l) {
     (l ? " The listener stays stopped until you start it." : " Saved to the config file and started right away."));
   $("f-name").value = spec.name || "";
   $("f-listen").value = spec.listen || "";
-  $("f-target").value = spec.target || "";
+  const relay = !!(spec.relayWordSet || spec.relayHub);
+  $("f-kind-tcp").checked = !relay;
+  $("f-kind-relay").checked = relay;
+  $("f-target").value = relay ? "" : (spec.target || "");
+  $("f-relay-hub").value = spec.relayHub || "";
+  setSecret("word", spec.relayWordMasked || "");
+  setSecret("token", spec.relayTokenMasked || "");
+  $("f-relay-transport").value = spec.relayTransport || "";
+  $("f-relay-ca").value = spec.relayCA || "";
+  $("f-relay-insecure").checked = !!spec.relayInsecure;
+  $("editor-probe").replaceChildren();
+  syncTargetKind();
   $("f-max").value = spec.maxConnections ? String(spec.maxConnections) : "";
   $("f-total").value = spec.totalSpeed || "";
   $("f-perconn").value = spec.perConnSpeed || "";
@@ -961,22 +999,158 @@ function openEditor(l) {
   (l ? $("f-name") : $("f-listen")).focus();
 }
 
+// ---------- saved secrets: masked, with Change / Keep saved ----------
+
+// secretSaved reports whether the listener being edited has this secret.
+function secretSaved(name) { return $(`f-relay-${name}-mask`).textContent !== ""; }
+// secretChanging reports whether the form holds a new value for it: always
+// when nothing is saved.
+function secretChanging(name) { return !$(`f-relay-${name}-edit`).hidden; }
+
+function setSecret(name, masked) {
+  setText($(`f-relay-${name}-mask`), masked);
+  $(`f-relay-${name}`).value = "";
+  showSecret(name, !masked);
+}
+
+function showSecret(name, changing) {
+  const saved = secretSaved(name);
+  $(`f-relay-${name}-saved`).hidden = changing;
+  $(`f-relay-${name}-edit`).hidden = !changing;
+  $(`f-relay-${name}-keep`).hidden = !(changing && saved);
+  if (!changing) $(`f-relay-${name}`).value = "";
+}
+
+for (const name of ["word", "token"]) {
+  $(`f-relay-${name}-change`).addEventListener("click", () => { showSecret(name, true); $(`f-relay-${name}`).focus(); relaySummary(); });
+  $(`f-relay-${name}-keep`).addEventListener("click", () => { showSecret(name, false); relaySummary(); });
+}
+
+const WORD_RE = /^[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$/;
+const WORD_HINT = "The word pf-client serve printed: three groups of four letters or digits.";
+
+// relaySummary says in one line where the listener will connect, as the
+// console will show it: the start of the word only.
+function relaySummary() {
+  const word = secretChanging("word") ? $("f-relay-word").value.trim().toLowerCase() : "";
+  const saved = secretSaved("word") && !secretChanging("word");
+  const hint = $("f-relay-word-hint");
+  const wordOK = word === "" || WORD_RE.test(word);
+  hint.classList.toggle("bad", !wordOK);
+  setText(hint, wordOK ? WORD_HINT : "Not a word: it is three groups of four letters or digits, like k3f9-x2mq-7hpa.");
+  const label = word && wordOK ? `${word.slice(0, 4)}-…` : saved ? $("f-relay-word-mask").textContent : "";
+  if (!label) { setText($("relay-summary"), ""); return; }
+  const hub = $("f-relay-hub").value.trim();
+  $("relay-summary").classList.remove("bad");
+  if (!hub) { setText($("relay-summary"), `Connects to ${label} on this server's own hub, in memory.`); return; }
+  let where = hub.startsWith("https:" + "//") ? hub.slice(8) : hub;
+  where = where.replace(/\/+$/, "");
+  const bad = relayProblem({ relayHub: hub, relayClientToken: $("f-relay-token").value, relayCA: $("f-relay-ca").value.trim(), relayInsecure: $("f-relay-insecure").checked });
+  $("relay-summary").classList.toggle("bad", !!bad);
+  if (bad) { setText($("relay-summary"), bad); return; }
+  const how = { "": "over QUIC, or WebSocket where QUIC cannot get through", quic: "over QUIC only", websocket: "over WebSocket only" }[$("f-relay-transport").value];
+  setText($("relay-summary"), `Connects to ${label} on https://${where}/ ${how}.`);
+}
+
+// relayProblem checks a relay spec as the server will, to say so before
+// sending it; the server checks it again.
+function relayProblem(spec) {
+  if (spec.relayWord && !WORD_RE.test(spec.relayWord.toLowerCase()))
+    return "The word is three groups of four letters or digits, like k3f9-x2mq-7hpa.";
+  if (spec.relayClientToken && spec.relayClientToken.length < 8)
+    return `The client token is at least 8 characters (this one has ${spec.relayClientToken.length}).`;
+  if (spec.relayClientToken && spec.relayClientToken.length > 128)
+    return "The client token is at most 128 characters.";
+  if (spec.relayHub) {
+    const h = spec.relayHub.includes("://") ? spec.relayHub : "https:" + "//" + spec.relayHub;
+    let u;
+    try { u = new URL(h); } catch (_) { return "The hub is not an address: use https://host[:port]/ and its path."; }
+    if (u.protocol !== "https:") return "The hub must be https://.";
+    if (u.username || u.password || u.search || u.hash) return "Give the hub's address and path only: no user, query or #.";
+    if (!/^(\/[A-Za-z0-9._~-]{1,64})*\/?$/.test(u.pathname) || /\/\.\.?(\/|$)/.test(u.pathname))
+      return "The hub's path may hold only letters, digits and . _ ~ - between slashes.";
+    if (spec.relayCA && spec.relayInsecure) return "Give a CA file or skip the certificate check, not both.";
+  }
+  return "";
+}
+
+function syncTargetKind() {
+  const relay = $("f-kind-relay").checked;
+  $("tcp-fields").hidden = relay;
+  $("relay-fields").hidden = !relay;
+  const remote = $("f-relay-hub").value.trim() !== "";
+  document.querySelectorAll("#relay-fields .remote-only").forEach((n) => { n.hidden = !remote; });
+  relaySummary();
+}
+["f-kind-tcp", "f-kind-relay"].forEach((id) => $(id).addEventListener("change", syncTargetKind));
+$("f-relay-hub").addEventListener("input", syncTargetKind);
+$("f-relay-word").addEventListener("input", relaySummary);
+$("f-relay-transport").addEventListener("change", relaySummary);
+["f-relay-token", "f-relay-ca"].forEach((id) => $(id).addEventListener("input", relaySummary));
+$("f-relay-insecure").addEventListener("change", relaySummary);
+
+// editorSpec is the form as a spec; for a relay target, empty secrets keep
+// the saved ones (the server fills them in).
+function editorSpec() {
+  const max = $("f-max").value.trim();
+  const spec = {
+    name: $("f-name").value.trim(),
+    listen: $("f-listen").value.trim(),
+    target: "",
+    maxConnections: max === "" ? 0 : Number(max),
+    totalSpeed: $("f-total").value.trim(),
+    perConnSpeed: $("f-perconn").value.trim(),
+    lowLatency: $("f-lowlat").checked,
+  };
+  if ($("f-kind-relay").checked) {
+    const hub = $("f-relay-hub").value.trim();
+    Object.assign(spec, {
+      relayHub: hub,
+      // A saved secret not being changed is left empty: the server keeps
+      // it. A token being changed to nothing removes it.
+      relayWord: secretChanging("word") ? $("f-relay-word").value.trim() : "",
+      relayClientToken: secretChanging("token") ? $("f-relay-token").value : "",
+      relayClearToken: secretSaved("token") && secretChanging("token") && $("f-relay-token").value === "",
+      relayTransport: $("f-relay-transport").value,
+      relayCA: hub ? $("f-relay-ca").value.trim() : "",
+      relayInsecure: hub ? $("f-relay-insecure").checked : false,
+    });
+  } else {
+    spec.target = $("f-target").value.trim();
+  }
+  return spec;
+}
+
+$("editor-probe-btn").addEventListener("click", () => {
+  const btn = $("editor-probe-btn");
+  const spec = editorSpec();
+  btn.disabled = true;
+  setText($("editor-error"), "");
+  $("editor-probe").replaceChildren(el("span", "probe-chip", "Probing…"));
+  const q = editing ? `?id=${editing.id}` : "";
+  api(`api/listeners/probe${q}`, spec)
+    .then((r) => r.json())
+    .then((res) => probeChips($("editor-probe"), res))
+    .catch((e) => { $("editor-probe").replaceChildren(); setText($("editor-error"), e.message); })
+    .finally(() => { btn.disabled = false; });
+});
+
 $("add-listener").addEventListener("click", () => openEditor(null));
 $("editor-cancel").addEventListener("click", () => $("editor").close());
 $("editor-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const max = $("f-max").value.trim();
   if (max !== "" && !/^\d+$/.test(max)) { setText($("editor-error"), "Max connections must be a whole number, or empty for unlimited."); return; }
-  const spec = {
-    name: $("f-name").value.trim(),
-    listen: $("f-listen").value.trim(),
-    target: $("f-target").value.trim(),
-    maxConnections: max === "" ? 0 : Number(max),
-    totalSpeed: $("f-total").value.trim(),
-    perConnSpeed: $("f-perconn").value.trim(),
-    lowLatency: $("f-lowlat").checked,
-  };
-  if (!spec.listen || !spec.target) { setText($("editor-error"), "Listen and target are required."); return; }
+  const spec = editorSpec();
+  const relay = $("f-kind-relay").checked;
+  const wordSaved = secretSaved("word") && !secretChanging("word");
+  if (!spec.listen) { setText($("editor-error"), "Listen is required."); return; }
+  if (!relay && !spec.target) { setText($("editor-error"), "The target address is required."); return; }
+  if (relay && !spec.relayWord && !wordSaved) { setText($("editor-error"), "The tunnel's word is required."); return; }
+  if (relay) {
+    const bad = relayProblem(spec);
+    if (bad) { setText($("editor-error"), bad); return; }
+  }
   const btn = $("editor-save");
   btn.disabled = true;
   setText($("editor-error"), "");

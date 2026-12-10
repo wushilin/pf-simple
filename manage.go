@@ -149,7 +149,6 @@ func (m *portMatcher) allows(port string) bool {
 // check reports why a normalized forwarding is outside the policy.
 func (p *managePolicy) check(fw forwarding) error {
 	bindHost, bindPort, _ := net.SplitHostPort(fw.listen)
-	targetHost, targetPort, _ := net.SplitHostPort(fw.target)
 	// An empty bind host means every interface; it passes only if the list
 	// allows the unspecified address.
 	bindOK := p.bindHosts.allows(bindHost)
@@ -165,6 +164,20 @@ func (p *managePolicy) check(fw forwarding) error {
 	}
 	if !p.bindPorts.allows(bindPort) {
 		return fmt.Errorf("listen port %s is not allowed; allow_bind_ports: %s", bindPort, p.bindPorts.text)
+	}
+	return p.checkTarget(fw)
+}
+
+// checkTarget reports why a forwarding's target is outside the policy.
+func (p *managePolicy) checkTarget(fw forwarding) error {
+	targetHost, targetPort, _ := net.SplitHostPort(fw.target)
+	if fw.stats != nil && fw.stats.relay != nil {
+		// A tunnel leads wherever its serving side chose; what this
+		// server reaches is the hub. Its own hub is not on the network.
+		if fw.stats.relay.t.hub == "" {
+			return nil
+		}
+		targetHost, targetPort = fw.stats.relay.t.hostPort()
 	}
 	if !p.targetHosts.allows(targetHost) {
 		return fmt.Errorf("target host %s is not allowed; allow_target_hosts: %s", targetHost, p.targetHosts.text)
@@ -341,6 +354,9 @@ func (m *manager) stopLocked(ml *managedListener, resetPipes bool) {
 			log.Printf("stop %s: connections still closing after %v", ml.stats.labelFor(ml.stats.listen), stopWait)
 		}
 	}
+	if ml.stats.relay != nil {
+		ml.stats.relay.close()
+	}
 	changes.notify()
 }
 
@@ -500,7 +516,7 @@ func (m *manager) edit(id int, spec listenerSpec) error {
 	if ml.running {
 		return fmt.Errorf("%w before editing it", errRunning)
 	}
-	fw, err := m.checkLocked(spec, ml)
+	fw, err := m.checkLocked(spec.keepSecrets(ml.stats.spec), ml)
 	if err != nil {
 		return err
 	}
@@ -553,11 +569,51 @@ func (m *manager) validate(spec listenerSpec, id int) (listenerSpec, error) {
 			return spec, err
 		}
 	}
+	if self != nil {
+		spec = spec.keepSecrets(self.stats.spec)
+	}
 	fw, err := m.checkLocked(spec, self)
 	if err != nil {
-		return spec, err
+		return spec.redacted(), err
 	}
-	return fw.stats.spec, nil
+	return fw.stats.spec.redacted(), nil
+}
+
+// probeSpec builds what the console's form holds, as validate does, for a
+// probe: id >= 0 is the listener being edited, whose saved secrets fill
+// what the form left empty.
+func (m *manager) probeSpec(spec listenerSpec, id int) (forwarding, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.policy == nil {
+		return forwarding{}, errNoManaging
+	}
+	if id >= 0 {
+		ml := m.findLocked(id)
+		if ml == nil {
+			return forwarding{}, errNotFound
+		}
+		spec = spec.keepSecrets(ml.stats.spec)
+	}
+	if strings.TrimSpace(spec.Listen) == "" {
+		spec.Listen = "1" // a probe looks at the target only
+	}
+	fw, _, err := buildForwarding(spec)
+	if err != nil {
+		return forwarding{}, err
+	}
+	return fw, m.policy.checkTarget(fw)
+}
+
+// probeListener returns a listener's stats, for a probe of its target.
+func (m *manager) probeListener(id int) (*listenerStats, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ml, err := m.findAnyLocked(id)
+	if err != nil {
+		return nil, err
+	}
+	return ml.stats, nil
 }
 
 // saveTenants writes the relay hub's tenants into the config file. On
@@ -636,7 +692,10 @@ func (m *manager) saveLocked() error {
 		if ml.source != sourceConfig {
 			continue
 		}
-		spec := ml.stats.spec
+		spec, err := ml.stats.spec.sealed()
+		if err != nil {
+			return fmt.Errorf("save listeners: %w", err)
+		}
 		spec.Enabled = nil
 		if !ml.enabled {
 			off := false
