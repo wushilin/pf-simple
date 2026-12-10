@@ -108,26 +108,33 @@ impl Drop for QStream {
             let _ = recv.stop(varint(code::CANCELLED));
             return;
         }
-        // After FIN: give the peer a little time to end its direction, so
-        // what was sent last is not dropped, and still answer its
-        // STOP_SENDING. Then stop reading.
+        // After FIN: hold the connection until the peer has ended its
+        // direction and has taken ours, FIN included (stopped() completes
+        // once our stream is read to the end, or stopped), for at most
+        // DELIVER_WAIT in all; and answer its STOP_SENDING meanwhile.
+        // Without the second wait, a connection whose last stream this is
+        // was closed right behind the FIN, and the peer could see the
+        // close before the FIN (§13.5, "Delivering a reason").
         let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
         let hold = self.hold.take();
         rt.spawn(async move {
             let stopped = send.stopped();
             tokio::pin!(stopped);
-            let mut watching = true;
+            let deadline = tokio::time::sleep(DELIVER_WAIT);
+            tokio::pin!(deadline);
             {
-                let drain = tokio::time::timeout(DELIVER_WAIT, async {
+                let drain = async {
                     let mut buf = vec![0u8; 16 << 10];
                     while let Ok(Some(_)) = recv.read(&mut buf).await {}
-                });
+                };
                 tokio::pin!(drain);
-                loop {
+                let (mut drained, mut settled) = (false, false);
+                while !(drained && settled) {
                     tokio::select! {
-                        _ = &mut drain => break,
-                        r = &mut stopped, if watching => {
-                            watching = false;
+                        _ = &mut deadline => break,
+                        _ = &mut drain, if !drained => drained = true,
+                        r = &mut stopped, if !settled => {
+                            settled = true;
                             if let Ok(Some(code)) = r {
                                 let _ = send.reset(code);
                             }
