@@ -31,6 +31,7 @@ const usage = `pf-client: reach a TCP port on another machine through a pf-simpl
   pf-client connect <server> <word> <listen>                 reach it on a local port
   pf-client serve|connect -c <file>                          the same, from a config file
   pf-client run -c <file>                                    run all serves and connects
+  pf-client setup ssh-server|ssh-client                      guided setup for SSH
   pf-client word                                             print a random word
   pf-client version                                          print this program's version
   pf-client server-version --server <server> --token <t>     ask a server for its version
@@ -123,6 +124,9 @@ type Program struct {
 	NewClient func(base, word string, tlsConfig *tls.Config) (*pfrelay.Client, error)
 	// ProtoMin and ProtoMax are the tunnel protocols its client speaks.
 	ProtoMin, ProtoMax int
+	// Other is the other transport, which setup falls back to (and whose
+	// program it expects beside this one): pf-client-quic sets pf-client.
+	Other *Program
 }
 
 // prog is the command running; pf-client's until Main says otherwise.
@@ -343,6 +347,9 @@ func (f *forward) check(command, server string) error {
 }
 
 func run(args []string) error {
+	if len(args) > 0 && args[0] == "setup" {
+		return Setup(prog, args[1:], os.Stdin, os.Stdout)
+	}
 	o, err := parse(args, os.Getenv("PF_SERVE_TOKEN"), os.Getenv("PF_CLIENT_TOKEN"), os.Stdout)
 	if err != nil || o == nil {
 		return err

@@ -75,11 +75,22 @@ jobs:
           path: dist
           pattern: pf-simple-*
           merge-multiple: true
+      - uses: actions/checkout@v4
+        with:
+          path: src
+      - name: Checksums, and the installer
+        # install.sh checks what it downloads against SHA256SUMS.
+        run: |
+          cp src/install.sh dist/install.sh
+          (cd dist && sha256sum *.tar.gz *.zip install.sh > SHA256SUMS)
+          cat dist/SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/*.tar.gz
             dist/*.zip
+            dist/install.sh
+            dist/SHA256SUMS
 
   # The Go SDK (github.com/wushilin/pf-simple/pfrelay) is published by the
   # tag itself: no registry, no login. Asking the Go module proxy for the

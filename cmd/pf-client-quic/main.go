@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"github.com/wushilin/pf-simple/internal/clientcli"
+	"github.com/wushilin/pf-simple/pfrelay"
 	"github.com/wushilin/pf-simple/pfrelayquic"
 )
 
@@ -21,5 +22,11 @@ func main() {
 	clientcli.Main(clientcli.Program{
 		Name: "pf-client-quic", Transport: "quic", Version: version, NewClient: pfrelayquic.NewClient,
 		ProtoMin: pfrelayquic.Proto, ProtoMax: pfrelayquic.Proto,
+		// setup falls back to WebSocket where QUIC does not get through,
+		// and then uses pf-client, installed beside this program.
+		Other: &clientcli.Program{
+			Name: "pf-client", Transport: "websocket", Version: version, NewClient: pfrelay.NewClient,
+			ProtoMin: pfrelay.ProtoMin, ProtoMax: pfrelay.ProtoMax,
+		},
 	})
 }

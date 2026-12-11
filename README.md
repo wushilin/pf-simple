@@ -307,6 +307,90 @@ In the examples the server is `https://relay.example.com/`, machine B is
 the one that serves and machine A the one that connects. `serve` needs a
 serve token from the server's admin, here in `$PF_SERVE_TOKEN`.
 
+### Guided setup for SSH: install.sh
+
+The quickest way to reach a machine's SSH through a pf-simple server is the
+installer. It downloads `pf-client` and `pf-client-quic` for your system
+from the latest release, checks them against the release's `SHA256SUMS`,
+and installs them: in `/usr/local/bin` as root, else in `~/.local/bin`.
+On a terminal it then asks what to set up:
+
+```sh
+curl -fsSL https://github.com/wushilin/pf-simple/releases/latest/download/install.sh | sh
+```
+
+```
+What would you like to set up?
+  1) Make this machine's SSH server reachable through a pf-simple server
+  2) An ssh alias, to reach a machine set up with 1)
+  3) Nothing for now
+```
+
+`... | sh -s -- ssh-server` or `... | sh -s -- ssh-client` skips the
+question. Without a terminal the installer only installs. `PF_VERSION`
+picks a release, and `PF_BIN_DIR` the directory. The same steps are
+`pf-client-quic setup ssh-server` and `pf-client-quic setup ssh-client`
+once pf-client is installed.
+
+**On machine B, `ssh-server`** asks for the server (`relay.example.com`,
+with the hub's path if it has one), your serve token, the SSH server to
+offer (`127.0.0.1:22`), the word (Enter takes a random one), an optional
+client token, the tunnel's name and the user the service runs as. Each
+answer is checked as it is given: the server must answer with a trusted
+certificate, accept the serve token, and the target must greet like an SSH
+server. Tokens are not echoed, and a client token is typed twice.
+
+Then it runs a real test: it serves the word for a moment and connects
+through it, and the SSH server's greeting must come back. It tries QUIC
+first and falls back to WebSocket where UDP does not get through. Only after
+the test passes does it install:
+
+| | Linux (systemd) | macOS (launchd) |
+|---|---|---|
+| program | `/opt/pf-client/bin/pf-client-quic` (or `pf-client`), root's | the same |
+| config | `/etc/pf-client/<name>.toml`, mode 600, owned by the service user | `/opt/pf-client/etc/<name>.toml`, the same |
+| service | `pf-client-<name>.service`, `Restart=always` | `/Library/LaunchDaemons/pf-client.<name>.plist`, `KeepAlive` |
+| log | `journalctl -u pf-client-<name>` | `/var/log/pf-client-<name>.log` |
+
+Installing needs root. Run as yourself, the setup runs only that step
+through `sudo`, with the config passed on its stdin. The tokens are
+never in a temporary file or on a command line. Last, it checks that the
+service serves the word. Other systems get no service: run `pf-client
+serve -c <file>` under your own service manager (see [Running under
+systemd](#running-under-systemd) for the same by hand).
+
+**On machine A, `ssh-client`** asks for an alias, the server, the word,
+the client token and the user to log in as. It tests that a connection
+gets through to the SSH server, then writes:
+
+- `~/.config/pf-client/<alias>.toml`, mode 600: the server, word and token.
+- A block in `~/.ssh/config`, between `# >>> pf-client setup: <alias> >>>`
+  markers, before your first `Host` so a `Host *` does not override it:
+
+  ```
+  Host office
+      User user
+      ProxyCommand "/usr/local/bin/pf-client-quic" connect -c "/home/user/.config/pf-client/office.toml"
+      ServerAliveInterval 30
+  ```
+
+After that, `ssh office`, `scp` and `rsync` go through the tunnel, with
+nothing running in between. Running the setup again for the same alias
+replaces its block. An alias that `~/.ssh/config` already has as its own
+`Host` is left alone, and the setup asks for another. The file as it was
+is kept as `~/.ssh/config.pf-client-backup`.
+
+Every question is also a flag (`pf-client-quic setup --help`). `--yes`
+asks nothing and takes the defaults, and `--dry-run` runs the checks and
+the test, then shows what it would write. The server's certificate must
+verify, since the saved setup has to work later without asking. For a
+private CA give `--ca <file>`, or `--insecure` to skip the check.
+
+What the checksum protects: `SHA256SUMS` comes from the same release as
+the archive, so it catches a damaged or swapped download, but not a
+compromised GitHub account. If that matters to you, compare the sums with
+ones you got some other way before you run the programs.
+
 ### Use case: a port on another machine
 
 B can reach a service (its own sshd here; `192.168.1.20:5432` would work
