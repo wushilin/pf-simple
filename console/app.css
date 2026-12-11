@@ -377,6 +377,37 @@ dialog#editor::backdrop { background: rgba(10, 14, 20, .45); }
 .editor-note { margin: 0; color: var(--fg-3); font-size: 12px; }
 .editor-error { margin: 0; min-height: 1.2em; color: var(--danger); font-size: var(--t-small); }
 .editor-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.editor-actions .probe-btn { margin-right: auto; }
+.relay-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; grid-column: 1 / -1; }
+.relay-fields[hidden], .field[hidden], .check[hidden] { display: none; }
+.field select { height: 36px; padding: 0 8px; border-radius: 8px; font-weight: 400; font-size: 13px;
+  border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--fg); }
+.target-kind { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 5px; }
+.kind-switch { position: relative; display: inline-flex; align-self: flex-start; padding: 3px; gap: 2px; border-radius: 9px;
+  background: var(--surface-2); border: 1px solid var(--line-strong); }
+.kind-switch input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.kind-switch label { padding: 6px 14px; border-radius: 6px; font-size: 13px; font-weight: 600; color: var(--fg-2); cursor: pointer; user-select: none; }
+.kind-switch input:checked + label { background: var(--tx); color: #fff; }
+.kind-switch input:focus-visible + label { outline: 2px solid var(--focus); outline-offset: 1px; }
+.field.secret > label { font-weight: 600; }
+.field .saved, .field .editing { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+.field .saved[hidden], .field .editing[hidden], .link-btn[hidden] { display: none; }
+.field .editing input { flex: 1; }
+.field .saved code { font-family: var(--font-mono); font-size: 13px; font-weight: 400; color: var(--fg); letter-spacing: .02em; }
+.link-btn { border: 0; background: none; padding: 0; font: inherit; font-size: 12.5px; font-weight: 600; color: var(--tx); cursor: pointer; white-space: nowrap; }
+.link-btn:hover { text-decoration: underline; }
+.field .hint { font-weight: 400; color: var(--fg-3); font-size: 12px; line-height: 1.35; }
+.field .hint code { font-family: var(--font-mono); font-size: 11.5px; }
+.field .hint.bad { color: var(--danger); }
+.relay-summary { margin: 0; grid-column: 1 / -1; font-size: var(--t-small); color: var(--fg-2); }
+.relay-summary:empty { display: none; }
+.relay-summary.bad { color: var(--danger); }
+.relay-fields .editor-note { grid-column: 1 / -1; }
+.probe-out { display: flex; flex-wrap: wrap; gap: 6px; font-size: var(--t-small); }
+.probe-out:empty { display: none; }
+.probe-chip { padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line-strong); }
+.probe-chip.ok { color: var(--ok); border-color: currentColor; }
+.probe-chip.bad { color: var(--danger); border-color: currentColor; }
 .editor-actions .btn-primary { height: 34px; }
 
 /* ---------- toasts ---------- */

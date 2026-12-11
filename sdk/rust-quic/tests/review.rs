@@ -261,6 +261,8 @@ async fn stalled_streams_do_not_freeze_the_connection() {
 async fn a_conn_outlives_its_client() {
     let h = hub().await;
     let ep = h.quic.clone();
+    // The hub answers only once the client is gone: ordered, not timed.
+    let (dropped_tx, dropped_rx) = tokio::sync::oneshot::channel::<()>();
     let hubtask = tokio::spawn(async move {
         let (conn, mut w, mut r) = accept_request(&ep, CONNECTED()).await;
         // The client's data and eof.
@@ -270,7 +272,7 @@ async fn a_conn_outlives_its_client() {
         let read = tokio::time::timeout(Duration::from_secs(5), r.read_exact(&mut got)).await;
         assert!(matches!(read, Ok(Ok(()))), "the client's data did not arrive: {read:?}");
         assert_eq!(got, want);
-        tokio::time::sleep(Duration::from_millis(300)).await; // the client is dropped meanwhile
+        dropped_rx.await.expect("the client side ended before dropping its client");
         let mut back = frame(0, b"bye");
         back.extend(frame(1, b""));
         w.write_all(&back).await.unwrap();
@@ -289,6 +291,7 @@ async fn a_conn_outlives_its_client() {
     conn.write_all(b"hello").await.unwrap();
     conn.shutdown().await.unwrap();
     drop(c);
+    dropped_tx.send(()).unwrap();
     let mut back = Vec::new();
     conn.read_to_end(&mut back).await.expect("the connection outlives its client");
     assert_eq!(back, b"bye");

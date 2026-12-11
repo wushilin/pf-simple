@@ -192,7 +192,8 @@ type listenerStats struct {
 	spec     listenerSpec // as configured; written back to the state file
 	name     string       // optional label from the config file
 	listen   string
-	target   string
+	target   string       // host:port, or a relay target's label
+	relay    *relayDialer // nil for a host:port target
 	accepted atomic.Uint64
 	failed   atomic.Uint64 // upstream dial failures
 	rejected atomic.Uint64 // refused because max_connections was reached
@@ -361,7 +362,7 @@ func (r *pipeRegistry) snapshot(listeners []*listenerStats) []listenerSnapshot {
 	byID := make(map[*listenerStats]*listenerSnapshot, len(listeners))
 	for i, l := range listeners {
 		out[i] = listenerSnapshot{
-			Spec: l.spec,
+			Spec: l.spec.redacted(),
 			ID:   l.id, Name: l.name, Listen: l.listen, Target: l.target,
 			Rejected: l.rejected.Load(), MaxConns: l.maxConns,
 			Accepted: l.accepted.Load(), Failed: l.failed.Load(),

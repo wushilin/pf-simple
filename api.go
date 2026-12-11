@@ -9,6 +9,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -23,6 +24,8 @@ func (s *consoleServer) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+p+"/policy", read(s.handlePolicy))
 	mux.HandleFunc("GET "+p+"/listeners", read(s.handleListListeners))
 	mux.HandleFunc("POST "+p+"/listeners/validate", write(s.handleValidateListener))
+	mux.HandleFunc("POST "+p+"/listeners/probe", write(s.handleProbe))
+	mux.HandleFunc("POST "+p+"/listeners/{id}/probe", write(s.handleProbe))
 	mux.HandleFunc("GET "+p+"/listeners/{id}", read(s.handleGetListener))
 	mux.HandleFunc("PUT "+p+"/listeners/{id}", write(s.handleEditListener))
 	mux.HandleFunc("DELETE "+p+"/listeners/{id}", write(s.handleDeleteListener))
@@ -244,4 +247,65 @@ func (s *consoleServer) handleDeleteListener(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleProbe tries a listener's target once: a TCP dial, or a check of its
+// tunnel over each transport the listener may use. Without a body it
+// probes the listener {id} as saved; with one (POST /listeners/probe) it
+// probes the form's spec, ?id= naming the listener being edited.
+func (s *consoleServer) handleProbe(w http.ResponseWriter, r *http.Request) {
+	var stats *listenerStats
+	if r.PathValue("id") != "" {
+		id, err := strconv.Atoi(r.PathValue("id"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "bad listener id")
+			return
+		}
+		if stats, err = s.mgr.probeListener(id); err != nil {
+			writeError(w, statusFor(err), err.Error())
+			return
+		}
+	} else {
+		id := -1
+		if v := r.URL.Query().Get("id"); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 {
+				writeError(w, http.StatusBadRequest, "bad listener id")
+				return
+			}
+			id = n
+		}
+		spec, ok := decodeSpec(w, r)
+		if !ok {
+			return
+		}
+		fw, err := s.mgr.probeSpec(spec, id)
+		if err != nil {
+			writeError(w, statusFor(err), err.Error())
+			return
+		}
+		stats = fw.stats
+	}
+	// A remote hub counts refused checks against this server's address;
+	// this server's own hub does not.
+	key := stats.target
+	if stats.relay != nil {
+		key = stats.relay.t.hub + " " + stats.relay.t.word
+	}
+	local := stats.relay != nil && stats.relay.t.hub == ""
+	if wait := s.probes.allow(key); wait > 0 && !local {
+		writeError(w, http.StatusTooManyRequests, fmt.Sprintf("this target was probed a moment ago; try again in %.0fs", wait.Seconds()+0.5))
+		return
+	}
+	var results []probeResult
+	if stats.relay != nil {
+		results = stats.relay.t.probe(r.Context())
+	} else {
+		results = probeTCP(r.Context(), stats.target)
+	}
+	ok := false
+	for _, res := range results {
+		ok = ok || res.OK
+	}
+	writeJSON(w, map[string]any{"target": stats.target, "ok": ok, "results": results})
 }

@@ -40,9 +40,12 @@ func runJobs(ctx context.Context, jobs []job) error {
 		if err != nil {
 			return fmt.Errorf("%s (%s): %w", j.table, j.exchange.ID, err)
 		}
+		// Closed when runJobs returns. Not on ctx: Connect closes it on its
+		// own context, a child of ctx, and treats an accept error as a
+		// failure unless that context is done. A close of ours on ctx could
+		// win the race against that child's cancellation, and turn a clean
+		// SIGTERM into exit status 1.
 		defer ln.Close()
-		stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
-		defer stop()
 		listeners[i] = ln
 	}
 

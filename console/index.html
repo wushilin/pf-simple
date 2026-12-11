@@ -234,7 +234,36 @@
     <div class="fields">
       <label class="field wide"><span>Name <em>optional</em></span><input id="f-name" maxlength="64" placeholder="StreamLoad"></label>
       <label class="field"><span>Listen</span><input id="f-listen" required placeholder="18000 or 0.0.0.0:18000"></label>
-      <label class="field"><span>Target</span><input id="f-target" required placeholder="10.0.0.6:8080 or 10.0.0.6"></label>
+      <div class="wide target-kind">
+        <span class="field-label" id="f-kind-label">Target</span>
+        <div class="kind-switch" role="radiogroup" aria-labelledby="f-kind-label">
+          <input type="radio" name="f-kind" id="f-kind-tcp" value="tcp" checked><label for="f-kind-tcp">TCP address</label>
+          <input type="radio" name="f-kind" id="f-kind-relay" value="relay"><label for="f-kind-relay">Relay tunnel</label>
+        </div>
+      </div>
+      <label class="field wide" id="tcp-fields"><span>Target address</span><input id="f-target" placeholder="10.0.0.6:8080 or 10.0.0.6"></label>
+      <div class="relay-fields wide" id="relay-fields" hidden>
+        <label class="field wide"><span>Hub <em>optional</em></span><input id="f-relay-hub" placeholder="empty: this server's own hub" spellcheck="false"><small class="hint">Empty: the word is served on this server's hub, reached in memory. Otherwise the remote hub's address and its path if it has one, like <code>relay.example.com/my-hub-path/</code> or <code>relay.example.com:8443</code>; https is assumed.</small></label>
+        <div class="field secret" id="f-relay-word-box"><label for="f-relay-word">Word</label>
+          <div class="saved" id="f-relay-word-saved" hidden><code id="f-relay-word-mask"></code><button type="button" class="link-btn" id="f-relay-word-change">Change</button></div>
+          <div class="editing" id="f-relay-word-edit"><input id="f-relay-word" placeholder="k3f9-x2mq-7hpa" spellcheck="false" autocomplete="off"><button type="button" class="link-btn" id="f-relay-word-keep" hidden>Keep saved</button></div>
+          <small class="hint" id="f-relay-word-hint">The word <code>pf-client serve</code> printed: three groups of four letters or digits.</small></div>
+        <div class="field secret" id="f-relay-token-box"><label for="f-relay-token">Client token <em>optional</em></label>
+          <div class="saved" id="f-relay-token-saved" hidden><code id="f-relay-token-mask"></code><button type="button" class="link-btn" id="f-relay-token-change">Change</button></div>
+          <div class="editing" id="f-relay-token-edit"><input id="f-relay-token" type="password" placeholder="none" autocomplete="new-password"><button type="button" class="link-btn" id="f-relay-token-keep" hidden>Keep saved</button></div>
+          <small class="hint">Only if the tunnel is served with <code>--client-token</code>; 8 characters or more. Empty: none.</small></div>
+        <label class="field"><span>Transport</span>
+          <select id="f-relay-transport">
+            <option value="">auto (QUIC, else WebSocket)</option>
+            <option value="quic">QUIC only</option>
+            <option value="websocket">WebSocket only</option>
+          </select>
+        </label>
+        <label class="field remote-only"><span>CA file <em>optional</em></span><input id="f-relay-ca" placeholder="/etc/pf/hub-ca.pem" spellcheck="false"></label>
+        <label class="check wide remote-only"><input id="f-relay-insecure" type="checkbox"><span>Skip the hub's certificate check <em>only for testing: anyone on the way could read the word and the token.</em></span></label>
+        <p class="relay-summary wide" id="relay-summary" aria-live="polite"></p>
+        <p class="editor-note wide">The word and the client token are stored encrypted in the config file; the console shows them masked.</p>
+      </div>
       <label class="field"><span>Max connections <em>optional</em></span><input id="f-max" type="number" min="0" step="1" inputmode="numeric" placeholder="unlimited"></label>
       <label class="field"><span>Total speed <em>optional</em></span><input id="f-total" placeholder="unlimited, e.g. 1GiB/s"></label>
       <label class="field wide"><span>Per-connection max speed <em>optional</em></span><input id="f-perconn" placeholder="unlimited, e.g. 15MiB/s"></label>
@@ -242,7 +271,9 @@
     </div>
     <p class="editor-note">Speeds apply to each direction. Units: B, KB, MB, GB, KiB, MiB, GiB, or Kbit, Mbit, Gbit, optionally with /s.</p>
     <p class="editor-error" id="editor-error" role="alert"></p>
+    <div class="probe-out" id="editor-probe" aria-live="polite"></div>
     <div class="editor-actions">
+      <button class="btn btn-quiet probe-btn" type="button" id="editor-probe-btn" title="Check now whether the target can be reached">Probe</button>
       <button class="btn btn-quiet" type="button" id="editor-cancel">Cancel</button>
       <button class="btn btn-primary" type="submit" id="editor-save">Add and start</button>
     </div>

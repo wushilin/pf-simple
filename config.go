@@ -178,12 +178,30 @@ type consoleTable struct {
 // state file, or sent by the console's "Add listener" form. Every source goes
 // through buildForwarding, so they share one set of rules.
 type listenerSpec struct {
-	Name           string `toml:"name,omitempty" json:"name"`
-	Listen         string `toml:"listen" json:"listen"`
-	Target         string `toml:"target" json:"target"`
-	MaxConnections int64  `toml:"max_connections,omitzero" json:"maxConnections"`
-	TotalSpeed     string `toml:"total_speed,omitempty" json:"totalSpeed"`
-	PerConnSpeed   string `toml:"per_connection_max_speed,omitempty" json:"perConnSpeed"`
+	Name   string `toml:"name,omitempty" json:"name"`
+	Listen string `toml:"listen" json:"listen"`
+	Target string `toml:"target,omitempty" json:"target"`
+	// A tunnel instead of a target: a word served on this server's relay
+	// hub, or on the remote hub RelayHub. The word and the client token are
+	// secrets: the file keeps them encrypted (secrets.go), and the console
+	// is never sent them back, only whether they are set.
+	RelayHub         string `toml:"relay_hub,omitempty" json:"relayHub,omitempty"`
+	RelayWord        string `toml:"relay_word,omitempty" json:"relayWord,omitempty"`
+	RelayClientToken string `toml:"relay_client_token,omitempty" json:"relayClientToken,omitempty"`
+	RelayTransport   string `toml:"relay_transport,omitempty" json:"relayTransport,omitempty"` // "" (auto), quic or websocket
+	RelayCA          string `toml:"relay_ca,omitempty" json:"relayCA,omitempty"`
+	RelayInsecure    bool   `toml:"relay_insecure,omitempty" json:"relayInsecure,omitempty"`
+	// For the console only. It is sent RelayWordSet and RelayTokenSet in
+	// place of the secrets; an edit that leaves a secret empty keeps the
+	// saved one, and RelayClearToken removes the token.
+	RelayWordSet     bool   `toml:"-" json:"relayWordSet,omitempty"`
+	RelayTokenSet    bool   `toml:"-" json:"relayTokenSet,omitempty"`
+	RelayWordMasked  string `toml:"-" json:"relayWordMasked,omitempty"`
+	RelayTokenMasked string `toml:"-" json:"relayTokenMasked,omitempty"`
+	RelayClearToken  bool   `toml:"-" json:"relayClearToken,omitempty"`
+	MaxConnections   int64  `toml:"max_connections,omitzero" json:"maxConnections"`
+	TotalSpeed       string `toml:"total_speed,omitempty" json:"totalSpeed"`
+	PerConnSpeed     string `toml:"per_connection_max_speed,omitempty" json:"perConnSpeed"`
 	// LowLatency copies every read at once. Otherwise a short read in a
 	// stream may wait up to 5ms for more, so busy streams move in fewer,
 	// larger chunks (Linux only; see copyStream).
@@ -223,17 +241,36 @@ func buildForwarding(spec listenerSpec) (forwarding, listenerSpec, error) {
 	spec.Name = strings.TrimSpace(spec.Name)
 	spec.TotalSpeed = strings.TrimSpace(spec.TotalSpeed)
 	spec.PerConnSpeed = strings.TrimSpace(spec.PerConnSpeed)
-	if strings.TrimSpace(spec.Listen) == "" || strings.TrimSpace(spec.Target) == "" {
-		return forwarding{}, spec, errors.New("both listen and target are required")
+	spec.Target = strings.TrimSpace(spec.Target)
+	spec.RelayWordSet, spec.RelayTokenSet, spec.RelayClearToken = false, false, false
+	spec.RelayWordMasked, spec.RelayTokenMasked = "", ""
+	relay := spec.isRelay()
+	if strings.TrimSpace(spec.Listen) == "" || (spec.Target == "" && !relay) {
+		return forwarding{}, spec, errors.New("both listen and target are required (or relay_word for a relay target)")
 	}
 	if len(spec.Name) > maxNameLen {
 		return forwarding{}, spec, fmt.Errorf("name is longer than %d characters", maxNameLen)
 	}
-	fw, err := newForwarding(spec.Listen, spec.Target)
-	if err != nil {
-		return forwarding{}, spec, err
+	var fw forwarding
+	var err error
+	if relay {
+		var rt relayTarget
+		if rt, err = parseRelayTarget(&spec); err != nil {
+			return forwarding{}, spec, err
+		}
+		listen, err := normalizeListen(spec.Listen, "")
+		if err != nil {
+			return forwarding{}, spec, err
+		}
+		fw = forwarding{listen: listen, target: rt.label(), stats: newListenerStats(0, listen, rt.label())}
+		fw.stats.relay = newRelayDialer(rt)
+		spec.Listen = listen
+	} else {
+		if fw, err = newForwarding(spec.Listen, spec.Target); err != nil {
+			return forwarding{}, spec, err
+		}
+		spec.Listen, spec.Target = fw.listen, fw.target
 	}
-	spec.Listen, spec.Target = fw.listen, fw.target
 	if spec.MaxConnections < 0 {
 		return forwarding{}, spec, errors.New("max_connections must be 0 (unlimited) or more")
 	}
@@ -278,6 +315,7 @@ func loadConfig(path, envPassword string) (settings, error) {
 	}
 
 	var s settings
+	secrets.path = secretKeyPath(path)
 	seen := make(map[string]bool)
 	for i, spec := range fc.Forward {
 		fw, _, err := buildForwarding(spec)

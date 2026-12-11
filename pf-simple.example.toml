@@ -110,6 +110,16 @@ per_connection_max_speed = "15MiB/s"  # optional; the cap for each pipe
 # Set low_latency = true for traffic where every millisecond counts.
 
 # Without a name the console shows the listen address, as on the command line.
+# A relay tunnel as the target: a word served on this server's own hub, or,
+# with relay_hub, on a remote one. The word and client token are encrypted
+# in this file on the next save (key: this file's name with .key).
+# [[forward]]
+# listen = "127.0.0.1:2222"
+# relay_word = "k3f9-x2mq-7hpa"
+# relay_client_token = "..."                    # if the tunnel has one
+# relay_hub = "https://relay.example.com/"      # leave out for this hub
+# relay_transport = "auto"                      # auto, quic or websocket
+
 [[forward]]
 listen = "[::]:18080"
 target = "10.0.0.17:8080"

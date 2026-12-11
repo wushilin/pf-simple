@@ -1,6 +1,6 @@
 [package]
 name = "pfrelay-quic"
-version = "0.16.2"
+version = "0.16.3"
 edition = "2021"
 description = "Rust SDK for the pf-simple relay hub over QUIC (tunnel protocol 3): serve a tunnel or connect through one"
 readme = "README.md"

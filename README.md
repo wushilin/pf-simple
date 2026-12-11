@@ -128,12 +128,82 @@ Each `[[forward]]` takes:
 | Key | Required | Meaning |
 | --- | --- | --- |
 | `listen` | yes | Address to accept connections on. |
-| `target` | yes | Address to forward each connection to. |
+| `target` | yes* | Address to forward each connection to. *Or a relay tunnel instead: see [Target: a relay tunnel](#target-a-relay-tunnel). |
 | `name` | no | Label for the console and logs. Without it the listen address is shown. |
 | `max_connections` | no | Most simultaneous connections. Further clients are refused with an immediate TCP reset and counted as "refused" in the console. Default: unlimited. |
 | `total_speed` | no | Speed limit shared by all connections on this listener. Default: unlimited. |
 | `per_connection_max_speed` | no | Speed limit for each connection. Default: unlimited. |
 | `low_latency` | no | `true` copies every read at once instead of batching busy streams (see [Batching](#batching-busy-streams)). Default: `false`. |
+
+### Target: a relay tunnel
+
+Instead of `target`, a listener can lead into a tunnel of a relay hub, as
+`pf-client connect` does: each connection to the listener connects through
+the tunnel to whatever its serving side (`pf-client serve`) points at. The
+hub is this server's own (leave `relay_hub` out) or a remote one.
+
+```toml
+[[forward]]
+name = "laptop ssh"
+listen = "127.0.0.1:2222"
+relay_word = "zz22-zz33-zz44"            # served on this server's own hub
+
+[[forward]]
+listen = "2223"
+relay_hub = "https://relay.example.com/my-hub-path/"
+relay_word = "k3f9-x2mq-7hpa"
+relay_client_token = "the tunnel's client token"   # if it has one
+# relay_transport = "auto"     # auto (default): QUIC, else WebSocket; or quic, websocket
+# relay_ca = "/etc/pf/hub-ca.pem"   # a hub whose certificate is not public
+# relay_insecure = true             # testing only
+```
+
+| Key | Meaning |
+| --- | --- |
+| `relay_word` | The tunnel's word. Required for a relay target; `target` must then be left out. |
+| `relay_hub` | A remote hub, `https://host[:port]/` with its path. Leave it out for this server's own hub, which is reached in memory: no TLS, no network. |
+| `relay_client_token` | The client token, if the tunnel asks for one. It is asked for on this server's own hub too. |
+| `relay_transport` | For a remote hub. `auto` tries QUIC; if QUIC cannot be reached, the listener uses WebSocket and tries QUIC again after 5 minutes. A refused word or token is not a reason to fall back. |
+| `relay_ca`, `relay_insecure` | For a remote hub whose certificate is not public. |
+
+**Secrets.** The word and the client token are kept encrypted in the config
+file (`enc:v1:...`, AES-256-GCM). The key is `pf-simple.key` next to the
+config file (the config's name with `.key`), made on first use and readable
+by its owner only. Write them in plain text by hand if you like; the next
+save from the console encrypts them. The key is on the same machine, so
+this keeps the secrets out of a config file that is copied, backed up or
+shared without its key, not from someone who can read both. Lose the key,
+and pf-simple refuses to start until the secrets are written again. The
+console never receives them. A listener shows as `relay:k3f9-… @ this hub`,
+and its edit form shows the saved secrets masked: the word as
+`k3f9-****-**pa`, the client token as its first and last two characters with
+a `*` for each one between (all `*` at 4 characters or fewer). **Change**
+next to one opens a field for a new value, and **Keep saved** goes back to
+the saved one; emptying the client token field removes the token.
+
+In the console's **Add listener** form, switch the target from **TCP
+address** to **Relay tunnel**. Each field says what it takes, a line under
+them says where the listener will connect, and a word, token or hub of the
+wrong form is pointed out as you type; the server checks everything again,
+the CA file included, when the listener is saved. **Probe** (in the form and on each listener) checks the target
+now: a TCP dial, or whether someone serves the word with the given token,
+on this hub or over each transport to a remote one, with the time it took.
+A remote hub counts refused checks against this server's address, so one
+target can be probed once every 3 seconds. The console's
+`allow_target_hosts` / `allow_target_ports` apply to a remote hub's host and
+port; a tunnel on this server's own hub is allowed.
+
+Nothing new goes on the wire: the listener sends the protocol's ordinary
+`connect`, so any hub that pf-client can use works.
+
+### When a connection breaks
+
+A listener's connection ends as a whole when either side breaks: a read or
+write that fails in either direction closes both, and each peer is told it
+broke (a TCP reset, or the reason on a tunnel leg), not a clean close.
+When one side closes its end cleanly, the other may still answer; if then
+nothing moves for 30 seconds, both are closed. Links that go silent are
+found by TCP keepalive, the tunnel's pings (WebSocket) or QUIC's keepalive.
 
 Speed limits exist only in config files, not on the command line. When both
 are set, both are enforced: a connection never exceeds its own cap, and all
@@ -967,6 +1037,11 @@ What it shows (the build version sits next to the name in the top bar;
   with `SO_LINGER 0`, so both peers get a TCP RST.
 - Per-listener **Stop/Start**, and in config mode **Add listener**, **Edit**
   and **Delete** (see [Managing listeners from the console](#managing-listeners-from-the-console)).
+  A listener's target is a TCP address or a relay tunnel (see
+  [Target: a relay tunnel](#target-a-relay-tunnel)).
+- **Probe** on each listener, and in its form before saving: checks the
+  target now, a TCP dial or whether the tunnel is served, with the time it
+  took.
 - A **Flow log** tab: every connection from accept to close, newest first,
   including ones that never became pipes. Each row shows the listener,
   client, upstream, start time, duration, bytes each way and how it ended:

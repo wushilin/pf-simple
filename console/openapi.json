@@ -329,6 +329,138 @@
     ]
    }
   },
+  "/listeners/probe": {
+   "post": {
+    "tags": [
+     "Listeners"
+    ],
+    "summary": "Probe a target before saving it",
+    "description": "Tries the spec's target once, as the add/edit form holds it (the listen address is ignored): a TCP dial, or a check that someone serves the relay tunnel with the client token given, over each transport the listener may use. With `?id=`, empty secrets are those saved on that listener. The same target can be probed once every 3 seconds.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ListenerSpec"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Probed; see ok and results",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProbeResult"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Invalid spec",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Outside the policy, or missing headers",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "Probed a moment ago",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Not signed in and no valid X-API-Token",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/listeners/{id}/probe": {
+   "post": {
+    "tags": [
+     "Listeners"
+    ],
+    "summary": "Probe a listener's target",
+    "description": "Tries the saved listener's target once. The same target can be probed once every 3 seconds.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Probed; see ok and results",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProbeResult"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "No such listener",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "Probed a moment ago",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Not signed in and no valid X-API-Token",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/listeners/{id}": {
    "parameters": [
     {
@@ -1817,8 +1949,7 @@
    "ListenerSpec": {
     "type": "object",
     "required": [
-     "listen",
-     "target"
+     "listen"
     ],
     "properties": {
      "name": {
@@ -1831,7 +1962,63 @@
      },
      "target": {
       "type": "string",
-      "description": "host:port, or host to reuse the listen port"
+      "description": "host:port, or host to reuse the listen port. Empty for a relay target"
+     },
+     "relayHub": {
+      "type": "string",
+      "description": "Remote relay hub, https://host[:port]/ with its path; empty = this server's own hub"
+     },
+     "relayWord": {
+      "type": "string",
+      "writeOnly": true,
+      "description": "The tunnel's word. Never returned; on edit, empty keeps the saved one"
+     },
+     "relayClientToken": {
+      "type": "string",
+      "writeOnly": true,
+      "description": "The tunnel's client token, if it has one. Never returned; on edit, empty keeps the saved one"
+     },
+     "relayClearToken": {
+      "type": "boolean",
+      "writeOnly": true,
+      "description": "On edit, remove the saved client token"
+     },
+     "relayTransport": {
+      "type": "string",
+      "enum": [
+       "",
+       "quic",
+       "websocket"
+      ],
+      "description": "For a remote hub: empty (auto: QUIC, falling back to WebSocket), quic or websocket"
+     },
+     "relayCA": {
+      "type": "string",
+      "description": "PEM file of the CA to trust for a remote hub"
+     },
+     "relayInsecure": {
+      "type": "boolean",
+      "description": "Skip a remote hub's certificate check (testing only)"
+     },
+     "relayWordSet": {
+      "type": "boolean",
+      "readOnly": true,
+      "description": "A word is saved"
+     },
+     "relayTokenSet": {
+      "type": "boolean",
+      "readOnly": true,
+      "description": "A client token is saved"
+     },
+     "relayWordMasked": {
+      "type": "string",
+      "readOnly": true,
+      "description": "The saved word masked for display, like k3f9-****-**pa"
+     },
+     "relayTokenMasked": {
+      "type": "string",
+      "readOnly": true,
+      "description": "The saved client token masked for display: its first and last two characters, a * for each one between"
      },
      "maxConnections": {
       "type": "integer",
@@ -1850,7 +2037,8 @@
       "type": "boolean",
       "description": "Copy every read at once instead of batching busy streams (Linux); default false"
      }
-    }
+    },
+    "description": "Give target, or relayWord (and the other relay fields) for a relay tunnel, not both."
    },
    "Listener": {
     "type": "object",
@@ -2240,6 +2428,40 @@
       "minimum": 0,
       "maximum": 1024,
       "nullable": true
+     }
+    }
+   },
+   "ProbeResult": {
+    "type": "object",
+    "properties": {
+     "target": {
+      "type": "string",
+      "description": "The target as shown in the console"
+     },
+     "ok": {
+      "type": "boolean",
+      "description": "Some way of reaching it worked"
+     },
+     "results": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "via": {
+         "type": "string",
+         "description": "tcp, this hub, QUIC or WebSocket"
+        },
+        "ok": {
+         "type": "boolean"
+        },
+        "ms": {
+         "type": "integer"
+        },
+        "detail": {
+         "type": "string"
+        }
+       }
+      }
      }
     }
    }

@@ -1194,6 +1194,52 @@ func (h *tunnelHub) handleConnect(w http.ResponseWriter, r *http.Request) {
 	h.relay(t, connID, client)
 }
 
+// admitLocal is admit for a listener of this process whose target is a
+// tunnel served here. Unlike a request from the network it is told why it
+// was refused: whoever configures listeners runs this hub.
+func (h *tunnelHub) admitLocal(word, token string) (*relayTunnel, error) {
+	h.mu.Lock()
+	on := h.enabled
+	t := h.tunnels[sha256.Sum256([]byte(word))]
+	h.mu.Unlock()
+	switch {
+	case !on:
+		return nil, errors.New("this server's relay hub is switched off")
+	case t == nil:
+		return nil, errors.New("nobody serves this word on this hub right now")
+	}
+	if t.clientHash != nil {
+		given := sha256.Sum256([]byte(token))
+		if subtle.ConstantTimeCompare(given[:], t.clientHash[:]) != 1 {
+			if token == "" {
+				return nil, errors.New("this tunnel asks for a client token, and none is set")
+			}
+			return nil, errors.New("the client token is wrong")
+		}
+	}
+	return t, nil
+}
+
+// dialLocal connects through a tunnel served here, without the network: the
+// connecting side's leg is one end of an in-memory pipe, carried by relay
+// exactly as one that came over QUIC, and the other end is returned. from
+// names the connection in the hub's log.
+func (h *tunnelHub) dialLocal(word, token, from string) (net.Conn, error) {
+	t, err := h.admitLocal(word, token)
+	if err != nil {
+		return nil, err
+	}
+	connID, err := newConnID()
+	if err != nil {
+		return nil, err
+	}
+	hubEnd, ours := newMemPipe("relay hub", from)
+	client := tunnel.NewStream(tunnel.NewFramed(hubEnd))
+	client.SetRemote(from)
+	go h.relay(t, connID, client)
+	return tunnel.NewStream(tunnel.NewFramed(ours)), nil
+}
+
 // relay carries one connection, whose connecting side's leg is client,
 // once it has its id: it asks the serving side for its leg and pipes the
 // two.
@@ -1274,7 +1320,7 @@ func (h *tunnelHub) relay(t *relayTunnel, connID string, client *tunnel.Stream) 
 		// clean finish (protocol 2, §12.5).
 		up = &reusableUpstream{Stream: upstream, h: h, t: t, leg: served.leg, client: client, pipeID: id}
 	}
-	end = servePipe(id, start, client, up, l, h.idle)
+	end = servePipe(id, start, client, up, l, h.idle, false)
 }
 
 // remoteReason is the reason the far end of s gave for failing it, if it
