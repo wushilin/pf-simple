@@ -11,12 +11,13 @@ import (
 	"github.com/wushilin/pf-simple/internal/tunnel"
 )
 
-const usageText = `pf-simple: a small TCP port forwarder.
+const usageText = `pf-simple: a small TCP and UDP port forwarder.
 
 Quick start (forwards can be plain arguments or --forward/-f):
 
   pf-simple 8080@10.0.0.6                 :8080 -> 10.0.0.6:8080
   pf-simple 8080@10.0.0.6:80 9030@db:9030 two listeners
+  pf-simple udp:53@10.0.0.6               UDP instead of TCP
   pf-simple -f 127.0.0.1:4100@10.0.0.7:3306 --console 18222@secret
 
 Defaults: a listen port alone binds every interface, a target without a
@@ -67,7 +68,7 @@ func parseArgs(args []string, stderr io.Writer, envPassword string) (settings, e
 	fs.SetOutput(stderr)
 	var forwards forwardsFlag
 	var consoleValue, configPath, configShort string
-	fs.Var(&forwards, "forward", "mapping `listen@target` (repeatable)")
+	fs.Var(&forwards, "forward", "mapping `listen@target` (repeatable); udp: in front forwards UDP, like udp:53@10.0.0.6")
 	fs.Var(&forwards, "f", "short for --forward `listen@target`")
 	fs.StringVar(&consoleValue, "console", "", "web console `listen[@password]`; password defaults to $PF_PASSWORD")
 	var consoleTLS bool

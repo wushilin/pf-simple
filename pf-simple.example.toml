@@ -109,6 +109,13 @@ per_connection_max_speed = "15MiB/s"  # optional; the cap for each pipe
 # chunks with far fewer system calls; request/reply traffic is rarely held.
 # Set low_latency = true for traffic where every millisecond counts.
 
+# udp: in front of the listen address forwards UDP. The speed limits apply;
+# max_connections, low_latency and relay_* do not.
+# [[forward]]
+# name = "DNS"
+# listen = "udp:0.0.0.0:53"
+# target = "10.0.0.6:53"
+
 # Without a name the console shows the listen address, as on the command line.
 # A relay tunnel as the target: a word served on this server's own hub, or,
 # with relay_hub, on a remote one. The word and client token are encrypted

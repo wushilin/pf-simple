@@ -88,7 +88,7 @@ func TestForwardSurvivesAcceptErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer mgr.shutdown()
-	addr := mgr.list[0].ln.Addr().String()
+	addr := mgr.list[0].ln.(net.Listener).Addr().String()
 	echo := func() error {
 		c, err := net.DialTimeout("tcp", addr, 2*time.Second)
 		if err != nil {

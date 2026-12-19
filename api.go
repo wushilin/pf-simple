@@ -286,6 +286,10 @@ func (s *consoleServer) handleProbe(w http.ResponseWriter, r *http.Request) {
 		}
 		stats = fw.stats
 	}
+	if stats.isUDP() {
+		writeError(w, http.StatusBadRequest, "a UDP target cannot be probed: UDP does not say whether anyone is there")
+		return
+	}
 	// A remote hub counts refused checks against this server's address;
 	// this server's own hub does not.
 	key := stats.target

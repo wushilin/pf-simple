@@ -1,8 +1,8 @@
 # pf-simple
 
-A small TCP port forwarder that supports multiple mappings.
+A small TCP and UDP port forwarder that supports multiple mappings.
 
-**Zero copy** on Linux.
+**Zero copy** for TCP on Linux.
 
 ## Screenshots
 <img width="424" height="404" alt="image" src="https://github.com/user-attachments/assets/80424dca-3f9d-421a-b118-126656d8ff63" />
@@ -31,6 +31,7 @@ Defaults keep the common case short:
 | --- | --- |
 | `8080@10.0.0.6` | listen on every interface, port 8080; forward to `10.0.0.6:8080` |
 | `127.0.0.1:4100@db:3306` | exactly those addresses |
+| `udp:53@10.0.0.6` | UDP instead of TCP: forward port 53 to `10.0.0.6:53` (see [UDP](#udp)) |
 | `9030@[2001:db8::6]` | IPv6 target (brackets required), port 9030 |
 | `--console 18222` | console on `127.0.0.1:18222` only; use `:18222` for every interface |
 | `--console 18222@secret` | console password `secret`; without `@...` it comes from `$PF_PASSWORD` |
@@ -127,13 +128,40 @@ Each `[[forward]]` takes:
 
 | Key | Required | Meaning |
 | --- | --- | --- |
-| `listen` | yes | Address to accept connections on. |
+| `listen` | yes | Address to accept connections on. `udp:` in front forwards [UDP](#udp) instead of TCP. |
 | `target` | yes* | Address to forward each connection to. *Or a relay tunnel instead: see [Target: a relay tunnel](#target-a-relay-tunnel). |
 | `name` | no | Label for the console and logs. Without it the listen address is shown. |
 | `max_connections` | no | Most simultaneous connections. Further clients are refused with an immediate TCP reset and counted as "refused" in the console. Default: unlimited. |
 | `total_speed` | no | Speed limit shared by all connections on this listener. Default: unlimited. |
 | `per_connection_max_speed` | no | Speed limit for each connection. Default: unlimited. |
 | `low_latency` | no | `true` copies every read at once instead of batching busy streams (see [Batching](#batching-busy-streams)). Default: `false`. |
+
+### UDP
+
+`udp:` in front of the listen address forwards UDP, on the command line, in
+the file and in the API; in the console's form, choose "UDP address":
+
+```toml
+[[forward]]
+name = "DNS"
+listen = "udp:0.0.0.0:53"
+target = "10.0.0.6:53"
+total_speed = "100Mbit"     # optional, as for TCP
+```
+
+Each client address gets a session with its own socket to the target, shown
+in the console as a connection. A session ends after 60 seconds without a
+datagram either way. The same port can be forwarded for TCP and UDP by two
+listeners.
+
+- The speed limits work as for TCP, on whole datagrams. UDP cannot be slowed
+  down, so what a limit cannot carry is dropped once a short queue is full.
+- `max_connections`, `low_latency`, relay tunnels and Probe do not apply.
+  Nothing caps the sessions, and each holds a file descriptor.
+- On a host with several addresses, listen on the one that clients use: a
+  listener on every interface lets the system choose which address its
+  replies come from, and clients drop replies from another one.
+- The target sees this host's address, not the client's.
 
 ### Target: a relay tunnel
 

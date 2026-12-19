@@ -413,7 +413,7 @@ function buildListener(l) {
   card.append(head, body);
   return {
     id: l.id, data: l, card, head, lname, listen, target, status, active, accepted, failed, refused, limTotal, limConn, lowLat,
-    spark, tx, rx, totalUp, totalDown, toggleBtn, toggleLabel, editBtn, delBtn, delLabel,
+    spark, tx, rx, totalUp, totalDown, probeBtn, toggleBtn, toggleLabel, editBtn, delBtn, delLabel,
     body, thead, empty, sleepy, emptyText, more, shown: [],
   };
 }
@@ -744,6 +744,7 @@ function paint() {
     setText(lr.listen, l.name ? `[${l.listen}]` : l.listen);
     lr.listen.classList.toggle("bracketed", !!l.name);
     setText(lr.target, l.target);
+    lr.probeBtn.hidden = isUDP(l.listen); // UDP does not say whether anyone is there
     lr.card.classList.toggle("stopped", !l.running);
     lr.status.hidden = l.running;
     setText(lr.status, l.error ? "failed to start" : "stopped");
@@ -911,6 +912,11 @@ function onProbeListener(id, btn) {
     .finally(() => { btn.disabled = false; });
 }
 
+// A listen address that starts with udp: forwards UDP. The form shows it as
+// the target kind instead of the prefix.
+const UDP_RE = /^\s*udp:/i;
+function isUDP(listen) { return UDP_RE.test(listen); }
+
 function listenerLabel(l) {
   return l.name ? `${l.name} [${l.listen}]` : l.listen;
 }
@@ -977,9 +983,11 @@ function openEditor(l) {
   setText($("editor-hint"), (fences.length ? `Allowed ${fences.join("; ")}.` : "No restrictions on hosts or ports.") +
     (l ? " The listener stays stopped until you start it." : " Saved to the config file and started right away."));
   $("f-name").value = spec.name || "";
-  $("f-listen").value = spec.listen || "";
+  const udp = isUDP(spec.listen || "");
+  $("f-listen").value = (spec.listen || "").replace(UDP_RE, "");
   const relay = !!(spec.relayWordSet || spec.relayHub);
-  $("f-kind-tcp").checked = !relay;
+  $("f-kind-tcp").checked = !relay && !udp;
+  $("f-kind-udp").checked = udp;
   $("f-kind-relay").checked = relay;
   $("f-target").value = relay ? "" : (spec.target || "");
   $("f-relay-hub").value = spec.relayHub || "";
@@ -1078,11 +1086,20 @@ function syncTargetKind() {
   const relay = $("f-kind-relay").checked;
   $("tcp-fields").hidden = relay;
   $("relay-fields").hidden = !relay;
+  const udp = $("f-kind-udp").checked;
+  ["max-field", "lowlat-field", "editor-probe-btn"].forEach((id) => { $(id).hidden = udp; }); // none applies to UDP
+  if (udp) $("editor-probe").replaceChildren();
   const remote = $("f-relay-hub").value.trim() !== "";
   document.querySelectorAll("#relay-fields .remote-only").forEach((n) => { n.hidden = !remote; });
   relaySummary();
 }
-["f-kind-tcp", "f-kind-relay"].forEach((id) => $(id).addEventListener("change", syncTargetKind));
+["f-kind-tcp", "f-kind-udp", "f-kind-relay"].forEach((id) => $(id).addEventListener("change", syncTargetKind));
+$("f-listen").addEventListener("change", () => { // udp:53 typed as on the command line
+  if (!isUDP($("f-listen").value)) return;
+  $("f-listen").value = $("f-listen").value.replace(UDP_RE, "");
+  $("f-kind-udp").checked = true;
+  syncTargetKind();
+});
 $("f-relay-hub").addEventListener("input", syncTargetKind);
 $("f-relay-word").addEventListener("input", relaySummary);
 $("f-relay-transport").addEventListener("change", relaySummary);
@@ -1092,15 +1109,17 @@ $("f-relay-insecure").addEventListener("change", relaySummary);
 // editorSpec is the form as a spec; for a relay target, empty secrets keep
 // the saved ones (the server fills them in).
 function editorSpec() {
-  const max = $("f-max").value.trim();
+  const udp = $("f-kind-udp").checked;
+  const max = udp ? "" : $("f-max").value.trim();
+  const listen = $("f-listen").value.trim();
   const spec = {
     name: $("f-name").value.trim(),
-    listen: $("f-listen").value.trim(),
+    listen: udp && listen ? `udp:${listen}` : listen,
     target: "",
     maxConnections: max === "" ? 0 : Number(max),
     totalSpeed: $("f-total").value.trim(),
     perConnSpeed: $("f-perconn").value.trim(),
-    lowLatency: $("f-lowlat").checked,
+    lowLatency: !udp && $("f-lowlat").checked,
   };
   if ($("f-kind-relay").checked) {
     const hub = $("f-relay-hub").value.trim();
@@ -1139,7 +1158,7 @@ $("add-listener").addEventListener("click", () => openEditor(null));
 $("editor-cancel").addEventListener("click", () => $("editor").close());
 $("editor-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  const max = $("f-max").value.trim();
+  const max = $("f-kind-udp").checked ? "" : $("f-max").value.trim();
   if (max !== "" && !/^\d+$/.test(max)) { setText($("editor-error"), "Max connections must be a whole number, or empty for unlimited."); return; }
   const spec = editorSpec();
   const relay = $("f-kind-relay").checked;

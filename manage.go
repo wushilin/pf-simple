@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -148,7 +149,8 @@ func (m *portMatcher) allows(port string) bool {
 
 // check reports why a normalized forwarding is outside the policy.
 func (p *managePolicy) check(fw forwarding) error {
-	bindHost, bindPort, _ := net.SplitHostPort(fw.listen)
+	bindAddr, _ := cutUDP(fw.listen)
+	bindHost, bindPort, _ := net.SplitHostPort(bindAddr)
 	// An empty bind host means every interface; it passes only if the list
 	// allows the unspecified address.
 	bindOK := p.bindHosts.allows(bindHost)
@@ -202,7 +204,7 @@ type managedListener struct {
 	running bool
 	lastErr string
 
-	ln         net.Listener
+	ln         io.Closer // the TCP listener or UDP socket
 	stopAccept context.CancelFunc
 	acceptDone chan struct{}
 }
@@ -304,7 +306,22 @@ func (m *manager) startLocked(ml *managedListener) error {
 	if ml.running {
 		return nil
 	}
-	ln, err := net.Listen("tcp", ml.stats.listen)
+	var ln io.Closer
+	var serve func(context.Context)
+	var err error
+	if addr, udp := cutUDP(ml.stats.listen); udp {
+		var pc net.PacketConn
+		if pc, err = net.ListenPacket("udp", addr); err == nil {
+			ln = pc
+			serve = func(ctx context.Context) { serveUDP(ctx, pc.(*net.UDPConn), ml.stats, udpIdleTimeout) }
+		}
+	} else {
+		var tcp net.Listener
+		if tcp, err = net.Listen("tcp", addr); err == nil {
+			ln = tcp
+			serve = func(ctx context.Context) { acceptConnections(ctx, tcp, ml.stats, m.idle) }
+		}
+	}
 	if err != nil {
 		ml.lastErr = err.Error()
 		changes.notify()
@@ -317,7 +334,7 @@ func (m *manager) startLocked(ml *managedListener) error {
 	ml.running, ml.lastErr = true, ""
 	go func() {
 		defer close(done)
-		acceptConnections(actx, ln, ml.stats, m.idle)
+		serve(actx)
 	}()
 	log.Printf("forwarding %s -> %s%s", ml.stats.labelFor(ml.stats.listen), ml.stats.target, ml.stats.limitsNote())
 	changes.notify()

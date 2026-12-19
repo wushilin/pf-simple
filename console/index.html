@@ -238,6 +238,7 @@
         <span class="field-label" id="f-kind-label">Target</span>
         <div class="kind-switch" role="radiogroup" aria-labelledby="f-kind-label">
           <input type="radio" name="f-kind" id="f-kind-tcp" value="tcp" checked><label for="f-kind-tcp">TCP address</label>
+          <input type="radio" name="f-kind" id="f-kind-udp" value="udp"><label for="f-kind-udp">UDP address</label>
           <input type="radio" name="f-kind" id="f-kind-relay" value="relay"><label for="f-kind-relay">Relay tunnel</label>
         </div>
       </div>
@@ -264,10 +265,10 @@
         <p class="relay-summary wide" id="relay-summary" aria-live="polite"></p>
         <p class="editor-note wide">The word and the client token are stored encrypted in the config file; the console shows them masked.</p>
       </div>
-      <label class="field"><span>Max connections <em>optional</em></span><input id="f-max" type="number" min="0" step="1" inputmode="numeric" placeholder="unlimited"></label>
+      <label class="field" id="max-field"><span>Max connections <em>optional</em></span><input id="f-max" type="number" min="0" step="1" inputmode="numeric" placeholder="unlimited"></label>
       <label class="field"><span>Total speed <em>optional</em></span><input id="f-total" placeholder="unlimited, e.g. 1GiB/s"></label>
       <label class="field wide"><span>Per-connection max speed <em>optional</em></span><input id="f-perconn" placeholder="unlimited, e.g. 15MiB/s"></label>
-      <label class="check wide"><input id="f-lowlat" type="checkbox"><span>Low latency <em>copy every read at once; for latency-sensitive traffic. Otherwise busy streams may wait up to 5 ms to batch, which saves CPU.</em></span></label>
+      <label class="check wide" id="lowlat-field"><input id="f-lowlat" type="checkbox"><span>Low latency <em>copy every read at once; for latency-sensitive traffic. Otherwise busy streams may wait up to 5 ms to batch, which saves CPU.</em></span></label>
     </div>
     <p class="editor-note">Speeds apply to each direction. Units: B, KB, MB, GB, KiB, MiB, GiB, or Kbit, Mbit, Gbit, optionally with /s.</p>
     <p class="editor-error" id="editor-error" role="alert"></p>
