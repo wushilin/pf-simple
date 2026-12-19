@@ -104,6 +104,16 @@ class _Connection(QuicConnection):
         finally:
             del r.starting_offset
 
+    def pf_was_read(self, stream_id: int) -> None:
+        """The application has read from a stream: look at its credit with
+        the next packet. Up to aioquic 1.9 every stream's is looked at each
+        time; since 1.10 only that of streams queued for sending, and one
+        that only receives leaves the queue while its data waits here."""
+        queue = getattr(self, "_queue_stream", None)
+        stream = self._streams.get(stream_id)
+        if queue is not None and stream is not None:
+            queue(stream)
+
 
 class _Protocol(QuicConnectionProtocol):
     def __init__(self, quic: QuicConnection, qc: "QConn"):
@@ -242,6 +252,11 @@ class QConn:
         if self.proto is not None and not self.closed:
             self.proto._transmit_soon()
 
+    def was_read(self, stream_id: int) -> None:
+        if isinstance(self.quic, _Connection) and not self.closed:
+            self.quic.pf_was_read(stream_id)
+        self.transmit_soon()
+
     def open_stream(self) -> "QStream":
         if self.closed:
             raise LinkError(f"the QUIC connection to the hub was lost ({self.close_reason or self.close_code})")
@@ -374,7 +389,7 @@ class QStream:
             self.qc.held[self.id] = self._held
         else:
             self.qc.held.pop(self.id, None)
-        self.qc.transmit_soon()  # credit for what was read
+        self.qc.was_read(self.id)  # credit for what was read
         return out
 
     # ---------------------------------------------------------- writing
