@@ -406,7 +406,7 @@
      "Listeners"
     ],
     "summary": "Probe a listener's target",
-    "description": "Tries the saved listener's target once. The same target can be probed once every 3 seconds.",
+    "description": "Tries the saved listener's target once. A UDP listener cannot be probed (400). The same target can be probed once every 3 seconds.",
     "parameters": [
      {
       "name": "id",
@@ -1958,7 +1958,7 @@
      },
      "listen": {
       "type": "string",
-      "description": "Port, or host:port. A bare port binds every interface"
+      "description": "Port, or host:port. A bare port binds every interface. udp: in front (udp:53, udp:0.0.0.0:53) forwards UDP, which takes a target only: no relay tunnel, maxConnections or lowLatency"
      },
      "target": {
       "type": "string",

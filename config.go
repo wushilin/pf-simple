@@ -221,9 +221,11 @@ type fileConfig struct {
 const maxNameLen = 64
 
 // newForwarding applies the address shorthand: a bare listen port binds to
-// every interface, and a target without a port reuses the listen port.
+// every interface, and a target without a port reuses the listen port. A
+// listen address that starts with udp: forwards UDP.
 func newForwarding(listen, target string) (forwarding, error) {
-	listen, err := normalizeListen(listen, "")
+	addr, udp := cutUDP(listen)
+	listen, err := normalizeListen(addr, "")
 	if err != nil {
 		return forwarding{}, err
 	}
@@ -231,6 +233,9 @@ func newForwarding(listen, target string) (forwarding, error) {
 	target, err = normalizeTarget(target, port)
 	if err != nil {
 		return forwarding{}, err
+	}
+	if udp {
+		listen = udpPrefix + listen
 	}
 	return forwarding{listen: listen, target: target, stats: newListenerStats(0, listen, target)}, nil
 }
@@ -250,6 +255,16 @@ func buildForwarding(spec listenerSpec) (forwarding, listenerSpec, error) {
 	}
 	if len(spec.Name) > maxNameLen {
 		return forwarding{}, spec, fmt.Errorf("name is longer than %d characters", maxNameLen)
+	}
+	if _, udp := cutUDP(spec.Listen); udp {
+		switch {
+		case relay:
+			return forwarding{}, spec, errors.New("a UDP listener needs a host:port target: relay tunnels carry TCP only")
+		case spec.MaxConnections != 0:
+			return forwarding{}, spec, errors.New("max_connections does not apply to a UDP listener")
+		case spec.LowLatency:
+			return forwarding{}, spec, errors.New("low_latency does not apply to a UDP listener: datagrams are never held back")
+		}
 	}
 	var fw forwarding
 	var err error

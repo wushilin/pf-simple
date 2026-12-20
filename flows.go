@@ -125,6 +125,8 @@ func (f *flowLog) ended(p *pipe, idle bool) flowView {
 		}
 	case p.failReason.Load() != nil:
 		v.Result, v.Reason = flowFailed, *p.failReason.Load()
+	case idle && p.listener.isUDP():
+		v.Result, v.Reason = flowClosed, "no datagrams for "+udpIdleTimeout.String()
 	case idle:
 		v.Result, v.Reason = flowIdle, "half-closed and idle for "+halfCloseIdleTimeout.String()
 	default:
