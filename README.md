@@ -112,7 +112,7 @@ password = "change-me"        # or leave out to use $PF_PASSWORD
 
 [[forward]]
 name = "HTTP"                 # optional; the console shows "HTTP [tcp:0.0.0.0:8080]"
-listen = "0.0.0.0:8080"
+listen = "tcp:0.0.0.0:8080"   # tcp: may be left out
 target = "10.0.0.6:8080"
 
 [[forward]]
@@ -128,7 +128,7 @@ Each `[[forward]]` takes:
 
 | Key | Required | Meaning |
 | --- | --- | --- |
-| `listen` | yes | Address to accept connections on. `udp:` in front forwards [UDP](#udp) instead of TCP. |
+| `listen` | yes | Address to accept connections on. `udp:` in front forwards [UDP](#udp); `tcp:`, or no prefix, forwards TCP. The console writes the prefix out when it saves the file. |
 | `target` | yes* | Address to forward each connection to. *Or a relay tunnel instead: see [Target: a relay tunnel](#target-a-relay-tunnel). |
 | `name` | no | Label for the console and logs. Without it the listen address is shown. |
 | `max_connections` | no | Most simultaneous connections. Further clients are refused with an immediate TCP reset and counted as "refused" in the console. Default: unlimited. |

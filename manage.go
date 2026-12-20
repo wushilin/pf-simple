@@ -713,6 +713,9 @@ func (m *manager) saveLocked() error {
 		if err != nil {
 			return fmt.Errorf("save listeners: %w", err)
 		}
+		if !ml.stats.isUDP() {
+			spec.Listen = tcpPrefix + spec.Listen // the file names the protocol of every listener
+		}
 		spec.Enabled = nil
 		if !ml.enabled {
 			off := false

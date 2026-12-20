@@ -83,7 +83,7 @@ password = "change-me"
 # may also have no forwards and only a [console].
 [[forward]]
 name = "HTTP"                 # optional; the console shows "HTTP [tcp:0.0.0.0:8080]"
-listen = "0.0.0.0:8080"
+listen = "tcp:0.0.0.0:8080"   # tcp: may be left out
 target = "10.0.0.6:8080"
 
 [[forward]]

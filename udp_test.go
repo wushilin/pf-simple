@@ -272,3 +272,46 @@ func TestUDPListenerFromConsole(t *testing.T) {
 	}
 	exchange(t, dialUDP(t, fmt.Sprintf("127.0.0.1:%d", port)), []byte("two"))
 }
+
+// TestTCPPrefix: tcp: is taken wherever a listen address is, means the same as
+// no prefix, and is what the config file gets on the next save.
+func TestTCPPrefix(t *testing.T) {
+	for _, listen := range []string{"127.0.0.1:81", "tcp:127.0.0.1:81", " TCP:127.0.0.1:81"} {
+		for _, spec := range []listenerSpec{{Listen: listen, Target: "a"}, {Listen: listen, RelayWord: testWord}} {
+			fw, out, err := buildForwarding(spec)
+			if err != nil || fw.listen != "127.0.0.1:81" || out.Listen != fw.listen || fw.stats.isUDP() {
+				t.Errorf("%+v: listen %q, spec %q, %v", spec, fw.listen, out.Listen, err)
+			}
+		}
+	}
+	if fw, err := parseForward("tcp:53@10.0.0.6"); err != nil || fw.listen != ":53" || fw.target != "10.0.0.6:53" {
+		t.Errorf("command line: %+v, %v", fw, err)
+	}
+
+	path := writeConfig(t, "[console]\nlisten = \"127.0.0.1:1\"\n"+
+		"[[forward]]\nlisten = \"127.0.0.1:81\"\ntarget = \"a:1\"\n"+
+		"[[forward]]\nlisten = \"tcp:127.0.0.1:82\"\ntarget = \"a:1\"\n"+
+		"[[forward]]\nlisten = \"udp:127.0.0.1:81\"\ntarget = \"a:1\"\n")
+	s, err := loadConfig(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &manager{configPath: path, consoleRaw: s.consoleRaw}
+	for _, fw := range s.forwards {
+		m.list = append(m.list, &managedListener{stats: fw.stats, source: sourceConfig, enabled: true})
+	}
+	for range 2 { // saving what was saved changes nothing
+		if err := m.saveLocked(); err != nil {
+			t.Fatal(err)
+		}
+		data := readFile(t, path)
+		for _, want := range []string{`"tcp:127.0.0.1:81"`, `"tcp:127.0.0.1:82"`, `"udp:127.0.0.1:81"`} {
+			if strings.Count(data, "listen = "+want) != 1 {
+				t.Errorf("config lacks listen = %s:\n%s", want, data)
+			}
+		}
+		if s, err = loadConfig(path, ""); err != nil || len(s.forwards) != 3 {
+			t.Fatalf("reading it back: %v", err)
+		}
+	}
+}

@@ -17,6 +17,11 @@ import (
 // port can be forwarded for TCP and UDP side by side.
 const udpPrefix = "udp:"
 
+// tcpPrefix says what a listen address without a prefix means anyway. It is
+// taken everywhere and written to the config file, but is not part of the
+// address elsewhere: the API and the logs give TCP addresses without it.
+const tcpPrefix = "tcp:"
+
 // udpIdleTimeout ends a UDP session that carried nothing either way. UDP has
 // no end of its own, so this is how sessions normally end.
 const udpIdleTimeout = 60 * time.Second
@@ -29,11 +34,15 @@ const maxDatagram = 64 << 10
 
 var datagrams = sync.Pool{New: func() any { b := make([]byte, maxDatagram); return &b }}
 
-// cutUDP splits the udp: prefix off a listen address.
+// cutUDP splits the udp: or tcp: prefix off a listen address. Without one the
+// address is a TCP one.
 func cutUDP(listen string) (addr string, udp bool) {
 	listen = strings.TrimSpace(listen)
 	if len(listen) >= len(udpPrefix) && strings.EqualFold(listen[:len(udpPrefix)], udpPrefix) {
 		return listen[len(udpPrefix):], true
+	}
+	if len(listen) >= len(tcpPrefix) && strings.EqualFold(listen[:len(tcpPrefix)], tcpPrefix) {
+		return listen[len(tcpPrefix):], false
 	}
 	return listen, false
 }

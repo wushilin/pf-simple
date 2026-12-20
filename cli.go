@@ -68,7 +68,7 @@ func parseArgs(args []string, stderr io.Writer, envPassword string) (settings, e
 	fs.SetOutput(stderr)
 	var forwards forwardsFlag
 	var consoleValue, configPath, configShort string
-	fs.Var(&forwards, "forward", "mapping `listen@target` (repeatable); udp: in front forwards UDP, like udp:53@10.0.0.6")
+	fs.Var(&forwards, "forward", "mapping `listen@target` (repeatable); udp: in front forwards UDP, like udp:53@10.0.0.6; tcp: is the default")
 	fs.Var(&forwards, "f", "short for --forward `listen@target`")
 	fs.StringVar(&consoleValue, "console", "", "web console `listen[@password]`; password defaults to $PF_PASSWORD")
 	var consoleTLS bool

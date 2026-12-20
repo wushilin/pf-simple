@@ -222,7 +222,7 @@ const maxNameLen = 64
 
 // newForwarding applies the address shorthand: a bare listen port binds to
 // every interface, and a target without a port reuses the listen port. A
-// listen address that starts with udp: forwards UDP.
+// listen address that starts with udp: forwards UDP; tcp: is the default.
 func newForwarding(listen, target string) (forwarding, error) {
 	addr, udp := cutUDP(listen)
 	listen, err := normalizeListen(addr, "")
@@ -256,7 +256,8 @@ func buildForwarding(spec listenerSpec) (forwarding, listenerSpec, error) {
 	if len(spec.Name) > maxNameLen {
 		return forwarding{}, spec, fmt.Errorf("name is longer than %d characters", maxNameLen)
 	}
-	if _, udp := cutUDP(spec.Listen); udp {
+	addr, udp := cutUDP(spec.Listen)
+	if udp {
 		switch {
 		case relay:
 			return forwarding{}, spec, errors.New("a UDP listener needs a host:port target: relay tunnels carry TCP only")
@@ -273,7 +274,7 @@ func buildForwarding(spec listenerSpec) (forwarding, listenerSpec, error) {
 		if rt, err = parseRelayTarget(&spec); err != nil {
 			return forwarding{}, spec, err
 		}
-		listen, err := normalizeListen(spec.Listen, "")
+		listen, err := normalizeListen(addr, "")
 		if err != nil {
 			return forwarding{}, spec, err
 		}
