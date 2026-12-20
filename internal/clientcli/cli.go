@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/wushilin/pf-simple/pfrelay"
 )
@@ -71,7 +72,7 @@ Flags:
   -c, --config <file>    read everything from a TOML file instead of the
                          command line; keys: server, word, target (serve),
                          listen (connect), name, serve_token, client_token,
-                         ca, insecure. A multi-tunnel file uses [[exchange]],
+                         ca, insecure, stats_interval. A multi-tunnel file uses [[exchange]],
                          [[serve]] and [[connect]] tables. Use "run" for both
                          roles, or "serve" or "connect" for just that role.
                          Connect binds can be TCP or Unix sockets. Use CLI or
@@ -91,6 +92,8 @@ Flags:
                          a PEM file, such as certs/ca.crt of a pf-simple that
                          serves https itself. No question is asked then
   -k, --insecure         do not verify the server's certificate
+  --stats-interval <t>   how often to log a summary of the traffic, such as
+                         30s or 5m; 1m by default, 0 for never
   --version              print the version
 
 Without -k, a certificate that does not verify is shown with its fingerprint
@@ -107,12 +110,26 @@ first "serve" (wrong serve token, or a word that belongs to someone else).
 Nothing is resumed: a connection whose link breaks is closed, and whatever
 was using it connects again.
 
-Every log line starts with the tunnel it is about, as the first group of
-its word: [k3f9-…], or [office k3f9-…] with an exchange. Each connection
+Every log line starts with the tunnel it is about: its word, as in
+[k3f9-x2mq-7hpa], or [office k3f9-x2mq-7hpa] with an exchange. The word is
+the tunnel's secret, so keep the log as private as the word. Each connection
 is logged when it opens and closes, with its id, the same on both sides
 and on the server, and with the tunnel's active and total counts:
 
-  [k3f9-…] connection 61578a5b opened: tunnel -> 127.0.0.1:22; 1 active, 12 total
+  [k3f9-x2mq-7hpa] connection 61578a5b opened: tunnel -> 127.0.0.1:22; 1 active, 12 total
+
+Every minute (--stats-interval) with traffic, connections or an outage sums
+the tunnel up. "up" is what went to the target and "down" what came from it,
+on both sides, with the speed since the summary before:
+
+  [k3f9-x2mq-7hpa] stats: up 1.2 MiB (20.5 KiB/s), down 3.4 GiB (58.1 MiB/s); connections: 1 active, 12 total, 0 failed; tunnel UP for 3h2m10s
+
+On a terminal the log is in colors; set $NO_COLOR to turn them off. In a file
+or a pipe it is plain text.
+
+Losing the server is logged as DISCONNECTED and its return as RECONNECTED by
+"serve", and as the tunnel being DOWN, with what is wrong, and UP again by
+"connect".
 `
 
 // Program is what one command is: its name, version, and how it makes its
@@ -147,6 +164,9 @@ func named(s string) string {
 func Main(p Program) {
 	prog, version = p, p.Version
 	log.SetFlags(log.Ltime)
+	if wantsColor(os.Stderr, os.Getenv) {
+		log.SetOutput(colorWriter{os.Stderr})
+	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, prog.Name+":", err)
 		os.Exit(1)
@@ -171,6 +191,7 @@ type options struct {
 	serveToken string
 	ca         string
 	insecure   bool
+	statsEvery time.Duration // how often the log sums up the traffic; 0 is never
 }
 
 var errUsage = errors.New("usage: pf-client serve <server> [word] <target> --name <name>, pf-client connect <server> <word> <listen>, or either with -c <file>; run 'pf-client -h' for more")
@@ -179,7 +200,7 @@ var errUsage = errors.New("usage: pf-client serve <server> [word] <target> --nam
 // if one is named. It returns nil options when it already printed what was
 // asked for (-h, --version).
 func parse(args []string, envToken, envClientToken string, out io.Writer) (*options, error) {
-	o := &options{serveToken: envToken}
+	o := &options{serveToken: envToken, statsEvery: defaultStatsEvery}
 	o.clientToken = envClientToken
 	configPath, serverFlag := "", ""
 	var pos, flags []string
@@ -218,6 +239,12 @@ func parse(args []string, envToken, envClientToken string, out io.Writer) (*opti
 		case "-n", "--name":
 			flags = append(flags, name)
 			err = value(&o.name)
+		case "--stats-interval":
+			flags = append(flags, name)
+			var text string
+			if err = value(&text); err == nil {
+				o.statsEvery, err = parseStatsEvery(text)
+			}
 		case "-k", "--insecure":
 			flags = append(flags, name)
 			o.insecure = true
@@ -373,7 +400,7 @@ func run(args []string) error {
 	}
 
 	if o.jobs != nil {
-		return runJobs(ctx, o.jobs)
+		return runJobs(ctx, o.jobs, o.statsEvery)
 	}
 	tlsConfig, err := trust(ctx, o.server, o.ca, o.insecure, !stdio)
 	if err != nil {
@@ -435,7 +462,7 @@ func run(args []string) error {
 			}
 			return err
 		}
-		err := client.Serve(ctx, o.endpoint)
+		err := newMonitor(client, true, o.statsEvery).during(func() error { return client.Serve(ctx, o.endpoint) })
 		if err != nil && o.serveToken == "" && err.Error() == "access denied" {
 			return errors.New("access denied: this server does not allow serving without a serve token; give --serve-token, set $PF_SERVE_TOKEN, or put serve_token in the config file")
 		}
@@ -463,7 +490,7 @@ func run(args []string) error {
 		return err
 	}
 	client.Logf("listening on %s", ln.Addr())
-	return watchAndConnect(ctx, client, ln)
+	return newMonitor(client, false, o.statsEvery).during(func() error { return watchAndConnect(ctx, client, ln) })
 }
 
 // together runs fn for 0 to n-1 at once and waits for all of them. The

@@ -178,15 +178,15 @@ func TestWatch(t *testing.T) {
 		up = v
 		mu.Unlock()
 	}
-	expect("not available")
+	expect("is DOWN")
 	time.Sleep(150 * time.Millisecond) // many failed checks: no more lines
 	set(true)
-	expect("is up")
+	expect("is UP")
 	time.Sleep(100 * time.Millisecond) // many good checks: no more lines
 	set(false)
-	expect("not available")
+	expect("is DOWN")
 	set(true)
-	expect("is up")
+	expect("is UP")
 }
 
 // setTiming puts rt in use for the rest of the test.

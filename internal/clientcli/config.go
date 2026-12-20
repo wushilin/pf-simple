@@ -24,6 +24,7 @@ type fileConfig struct {
 	ClientToken string         `toml:"client_token"`
 	CA          string         `toml:"ca"`
 	Insecure    bool           `toml:"insecure"`
+	StatsEvery  *string        `toml:"stats_interval"`
 	Exchanges   []fileExchange `toml:"exchange"`
 	Serves      []fileServe    `toml:"serve"`
 	Connects    []fileConnect  `toml:"connect"`
@@ -77,6 +78,11 @@ func (o *options) load(path string) error {
 	}
 	if err := unknownKeys(md); err != nil {
 		return fmt.Errorf("config %s: %w", path, err)
+	}
+	if fc.StatsEvery != nil {
+		if o.statsEvery, err = parseStatsEvery(*fc.StatsEvery); err != nil {
+			return fmt.Errorf("config %s: stats_interval: %w", path, err)
+		}
 	}
 	if md.IsDefined("exchange") || md.IsDefined("serve") || md.IsDefined("connect") {
 		for _, key := range []string{"server", "word", "target", "listen", "name", "serve_token", "client_token", "ca", "insecure"} {
