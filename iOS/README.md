@@ -27,11 +27,14 @@ iOS/install.sh
 
 It also needs [Rust](https://rustup.rs). `compile.sh` only builds the app.
 
-**Without building it:** open the newest run of the
-[iOS workflow](https://github.com/wushilin/pf-simple/actions/workflows/ios.yml)
-on GitHub, signed in, and download the `PFTunnels` artifact. Unzip it to get
-`PFTunnels-unsigned.ipa`, and install that with a tool that signs with your
+**Without building it:** download `PFTunnels-unsigned.ipa` from the
+[latest release](https://github.com/wushilin/pf-simple/releases/latest) (it
+is added some minutes after the rest), and install it with a tool that signs with your
 Apple ID, such as [Sideloadly](https://sideloadly.io) (Mac or Windows).
+
+For a build newer than the release, take the `PFTunnels` artifact of a run of
+the [iOS workflow](https://github.com/wushilin/pf-simple/actions/workflows/ios.yml);
+that needs a GitHub login.
 
 Either way, the first time, trust yourself on the phone: Settings > General >
 VPN & Device Management > your Apple ID > Trust.

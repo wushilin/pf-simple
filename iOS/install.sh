@@ -40,11 +40,12 @@ $devices"
     DEVICE=${devices%% *}
 fi
 
+VERSION=${VERSION:-$(sed -n 's/^var version = "\([0-9.]*\).*/\1/p' ../version.go)}
 [ -d ../sdk/swift/PFRelayFFI.xcframework ] || ../sdk/swift/build-xcframework.sh
 xcodebuild -project PFTunnels.xcodeproj -scheme PFTunnels -configuration Release \
     -destination 'generic/platform=iOS' -derivedDataPath build/signed \
     -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
-    DEVELOPMENT_TEAM="$TEAM" PRODUCT_BUNDLE_IDENTIFIER="${BUNDLE_ID:-net.wushilin.pftunnels}" \
+    MARKETING_VERSION="$VERSION" DEVELOPMENT_TEAM="$TEAM" PRODUCT_BUNDLE_IDENTIFIER="${BUNDLE_ID:-net.wushilin.pftunnels}" \
     -quiet build
 xcrun devicectl device install app --device "$DEVICE" build/signed/Build/Products/Release-iphoneos/PFTunnels.app
 echo "Installed. The first time, allow it on the iPhone: Settings > General > VPN & Device Management > your Apple ID > Trust."
