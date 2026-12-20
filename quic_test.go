@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -273,5 +275,48 @@ func TestQUICSettings(t *testing.T) {
 	post("relay/settings", `{"quic":{"enabled":false,"listen":"127.0.0.1:0","advertiseHost":"relay.example.com","advertisePort":0,"maxConnections":50,"maxBufferedMiB":8}}`, http.StatusOK)
 	if st := hub.snapshot().QUIC; st.Enabled || st.Listening != "" {
 		t.Errorf("after turning it off = %+v", st)
+	}
+}
+
+// The console shows how each side of a connection reaches the hub.
+func TestRelayTransportsShown(t *testing.T) {
+	f := newRelayFixture(t, "")
+	f.withQUIC(t)
+	setLocalHub(f.hub)
+	t.Cleanup(func() { setLocalHub(nil) })
+	for _, serve := range []string{viaWS, viaQUIC} {
+		t.Run("serve="+serve, func(t *testing.T) {
+			serveWord(t, f, echoTarget(t), "", serve == viaQUIC)
+			local, _ := startRelayListener(t, listenerSpec{RelayWord: testWord})
+			for _, connect := range []string{viaWS, viaQUIC, viaLocal} {
+				var c net.Conn
+				var err error
+				switch connect {
+				case viaLocal:
+					c, err = net.Dial("tcp", local)
+				case viaQUIC:
+					c, err = f.quicClient(t, testWord, "").Dial(t.Context())
+				default:
+					c, err = f.client(t, testWord, "").Dial(t.Context())
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				waitFor(t, "the connection to be listed", func() bool { return len(f.wordSnap(t).Sessions) == 1 })
+				if w := f.wordSnap(t); w.Transport != serve || w.Sessions[0].ClientTransport != connect {
+					t.Errorf("%s/%s is shown as %s/%s", connect, serve, w.Sessions[0].ClientTransport, w.Transport)
+				}
+				c.Close()
+				waitFor(t, "the connection to end", func() bool { return len(f.wordSnap(t).Sessions) == 0 })
+			}
+			f.hub.mu.Lock()
+			tn := f.hub.tunnels[sha256.Sum256([]byte(testWord))]
+			f.hub.mu.Unlock()
+			waitFor(t, "the hub to forget its connections", func() bool {
+				tn.mu.Lock()
+				defer tn.mu.Unlock()
+				return len(tn.via) == 0 && len(tn.connIDs) == 0
+			})
+		})
 	}
 }

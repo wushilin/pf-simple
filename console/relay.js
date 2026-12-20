@@ -91,6 +91,48 @@ function relayFact(parent, label, cls) {
   return { wrap, value };
 }
 
+// ---------- transports ----------
+
+// How a side of a tunnel reaches the hub: its short name, what it is called in
+// a sentence, and its icon (a bolt, two arrows, a chip).
+const RELAY_VIA = {
+  quic: { name: "QUIC", long: "over QUIC", path: "M9 1.8 3.4 9.2h4L7 14.2l5.6-7.4h-4z" },
+  ws: { name: "WS", long: "over WebSocket", path: "M2.5 5.5h11M10.5 2.5l3 3-3 3M13.5 10.5h-11M5.5 7.5l-3 3 3 3" },
+  local: { name: "Local", long: "in memory, as a listener of this server", path: "M4.5 4.5h7v7h-7zM6.5 1.8v2.7M9.5 1.8v2.7M6.5 11.5v2.7M9.5 11.5v2.7M1.8 6.5h2.7M1.8 9.5h2.7M11.5 6.5h2.7M11.5 9.5h2.7" },
+};
+
+// relayVia is one transport's icon and name.
+function relayVia(via) {
+  const v = RELAY_VIA[via];
+  if (!v) return el("span", "via", "\u2014");
+  const wrap = el("span", "via via-" + via);
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS(SVG, "path");
+  p.setAttribute("d", v.path);
+  p.setAttribute("fill", via === "quic" ? "currentColor" : "none");
+  p.setAttribute("stroke", "currentColor");
+  p.setAttribute("stroke-width", "1.5");
+  p.setAttribute("stroke-linecap", "round");
+  p.setAttribute("stroke-linejoin", "round");
+  svg.append(p);
+  wrap.append(svg, el("span", "", v.name));
+  return wrap;
+}
+
+// paintRelayVia fills a row's cell: the connecting side's transport, then the
+// serving side's.
+function paintRelayVia(cell, client, serve) {
+  const key = `${client || ""}/${serve || ""}`;
+  if (cell.dataset.via === key) return;
+  cell.dataset.via = key;
+  const slash = el("span", "via-sep", "/");
+  cell.replaceChildren(relayVia(client), slash, relayVia(serve));
+  const say = (side, via) => RELAY_VIA[via] ? `${side} reaches the hub ${RELAY_VIA[via].long}` : "";
+  cell.title = [say("The connecting side", client), say("The serving side", serve)].filter(Boolean).join(".\n");
+}
+
 // ---------- token groups ----------
 
 function relayGroup(name) {
@@ -158,18 +200,17 @@ function relayCard(w) {
   locked.title = "The serving side asks for a client token: connecting needs it as well as the word";
   const reuseChip = el("span", "relay-chip reuse", "Reuse");
   reuseChip.title = "The serving side's connections are reused: when a connection ends cleanly, its connection to the serving side stays open and carries the next one (tunnel protocol 2)";
-  const quicChip = el("span", "relay-chip reuse", "QUIC");
-  quicChip.title = "The serving side reaches the hub over QUIC (tunnel protocol 3): each connection is a new stream on its one QUIC connection, so there are no idle connections to reuse";
+  const viaChip = el("span", "relay-chip reuse relay-via");
   const actions = el("div", "relay-actions");
   const limits = relayButton("Reuse limits", "This word's own limits on idle connections to its serving side");
   const reset = relayButton("Reset", "End this tunnel and its connections; the serving side registers again on its own");
   const clear = relayButton("Clear binding", "Remove the binding of this word to its token, and end its tunnel", true);
   actions.append(limits, reset, clear);
-  head.append(chip, route, locked, reuseChip, quicChip, title, actions);
+  head.append(chip, route, viaChip, locked, reuseChip, title, actions);
 
   const meta = el("div", "relay-meta");
   const refs = {
-    card, chip, locked, reuseChip, quicChip, limits, title, arrow, target, reset, clear, sessions: new Map(), idleRows: new Map(),
+    card, chip, locked, reuseChip, viaChip, limits, title, arrow, target, reset, clear, sessions: new Map(), idleRows: new Map(),
     owner: relayFact(meta, "Token"),
     from: relayFact(meta, "Served from"),
     client: relayFact(meta, "By"),
@@ -188,7 +229,7 @@ function relayCard(w) {
   refs.limitsForm = relayLimitsForm(w, refs);
   const rows = el("div", "relay-rows");
   const cols = el("div", "r-cols r-head");
-  for (const [text, cls] of [["Connection", ""], ["State", ""], ["Connecting side", ""], ["Serving side", ""], ["Opened", "r"], ["Age", "r"], ["To serving", "r"], ["To connecting", "r"], ["", ""]]) {
+  for (const [text, cls] of [["Connection", ""], ["State", ""], ["Transport", ""], ["Connecting side", ""], ["Serving side", ""], ["Opened", "r"], ["Age", "r"], ["To serving", "r"], ["To connecting", "r"], ["", ""]]) {
     cols.append(el("span", cls, text));
   }
   refs.rows = rows;
@@ -221,7 +262,7 @@ function relaySessionRow(p) {
   const row = el("div", "r-cols");
   const refs = {
     row,
-    id: el("span", "mono"), state: el("span", "r-state"), mark: el("span", "r-reused"), client: el("span", "mono"), serve: el("span", "mono"),
+    id: el("span", "mono"), state: el("span", "r-state"), mark: el("span", "r-reused"), via: el("span", "r-via"), client: el("span", "mono"), serve: el("span", "mono"),
     opened: el("span", "r num"), age: el("span", "r num"), up: relaySpeed("tx"), down: relaySpeed("rx"),
     stop: relayButton("Stop", "Reset this connection", true),
   };
@@ -229,7 +270,7 @@ function relaySessionRow(p) {
   last.append(refs.stop);
   const stateCell = el("span");
   stateCell.append(refs.state, refs.mark);
-  row.append(refs.id, stateCell, refs.client, refs.serve, refs.opened, refs.age, refs.up.cell, refs.down.cell, last);
+  row.append(refs.id, stateCell, refs.via, refs.client, refs.serve, refs.opened, refs.age, refs.up.cell, refs.down.cell, last);
   refs.stop.addEventListener("click", () => relayArmed("stop:" + p.id, refs.stop, "Stop", () =>
     api(`api/pipes/${p.id}/stop`).catch((e) => toast(`Could not stop #${p.id}: ${e.message}`, true))));
   return refs;
@@ -239,7 +280,7 @@ function relaySessionRow(p) {
 function relayIdleRow(w, il) {
   const row = el("div", "r-cols idle-leg");
   const refs = {
-    row, id: el("span", "mono", `Leg ${il.leg}`), state: el("span", "r-state idle"),
+    row, id: el("span", "mono", `Leg ${il.leg}`), state: el("span", "r-state idle"), via: el("span", "r-via"),
     client: el("span", "mono", "\u2014"), serve: el("span", "mono"),
     opened: el("span", "r num"), age: el("span", "r num"),
     carried: el("span", "r num"), closes: el("span", "r num"),
@@ -248,7 +289,8 @@ function relayIdleRow(w, il) {
   refs.id.title = "A connection to the serving side, kept open for reuse";
   const last = el("span", "r");
   last.append(refs.close);
-  row.append(refs.id, refs.state, refs.client, refs.serve, refs.opened, refs.age, refs.carried, refs.closes, last);
+  paintRelayVia(refs.via, "", w.transport);
+  row.append(refs.id, refs.state, refs.via, refs.client, refs.serve, refs.opened, refs.age, refs.carried, refs.closes, last);
   refs.close.addEventListener("click", () => {
     if (refs.close.disabled) return;
     refs.close.disabled = true;
@@ -315,7 +357,14 @@ function paintRelayWord(c, w, now) {
   setText(c.title, w.name || "(unnamed)");
   c.locked.hidden = !(w.live && w.clientToken);
   c.reuseChip.hidden = !(w.live && w.reuse);
-  c.quicChip.hidden = !(w.live && w.transport === "quic");
+  c.viaChip.hidden = !w.live || !RELAY_VIA[w.transport];
+  if (!c.viaChip.hidden && c.viaChip.dataset.via !== w.transport) {
+    c.viaChip.dataset.via = w.transport;
+    c.viaChip.replaceChildren(relayVia(w.transport));
+    c.viaChip.title = w.transport === "quic"
+      ? "The serving side reaches the hub over QUIC (tunnel protocol 3): each connection is a new stream on its one QUIC connection, so there are no idle connections to reuse"
+      : "The serving side reaches the hub over WebSocket";
+  }
   // Over QUIC nothing is pooled, so the word's reuse limits do not apply.
   c.limits.hidden = w.live && w.transport === "quic";
   if (c.limits.hidden) c.limitsForm.wrap.hidden = true;
@@ -370,6 +419,7 @@ function paintRelayWord(c, w, now) {
     r.mark.title = reused ? `On a reused connection to the serving side (leg ${p.leg}), which has carried ${p.carried} connections` : "";
     setText(r.id, p.connId || "#" + p.id);
     r.id.title = `Connection ${p.connId}, #${p.id} in the flow log`;
+    paintRelayVia(r.via, p.clientTransport, w.transport);
     setText(r.client, p.clientRemote);
     setText(r.serve, p.upstreamRemote);
     setText(r.opened, fmtClock(p.started));
