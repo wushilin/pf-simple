@@ -664,7 +664,7 @@ func (qc *quicConn) handle(s *quic.Stream) {
 		unlock()
 		client := tunnel.NewStream(tunnel.NewFramed(quictun.NewStreamConn(s, qc.conn, nil)))
 		client.SetRemote(qc.addr)
-		h.relay(t, connID, client)
+		h.relay(t, connID, client, viaQUIC)
 	case "serve":
 		qc.serve(s, sr, r, proto, answer, unlock)
 	}
@@ -869,9 +869,9 @@ func (t *relayTunnel) transportNote() string {
 // transport is "quic" or "ws", for the console.
 func (t *relayTunnel) transport() string {
 	if t.qs != nil {
-		return "quic"
+		return viaQUIC
 	}
-	return "ws"
+	return viaWS
 }
 
 // ---------- discovery (§13.2) ----------

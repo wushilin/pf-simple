@@ -170,6 +170,7 @@ type relayTunnel struct {
 	pending map[string]*relayConn // asked of the serving side, not yet brought
 	connIDs map[uint64]string     // open pipe -> connection id
 	legOf   map[uint64]*relayLeg  // open pipe -> its reusable leg, if it has one
+	via     map[uint64]string     // open pipe -> how its connecting side got here, for the console
 	pool    []*idleLeg            // idle legs, oldest first
 	nextLeg int
 	opened  uint64 // connections joined since it was registered
@@ -815,6 +816,7 @@ func (h *tunnelHub) newRelayTunnel(sr *serveReg, r *http.Request, proto int) *re
 		key: sr.key, word: sr.word, name: sr.name, owner: sr.owner, clientHash: sr.clientHash, stats: stats, started: time.Now(),
 		peer: peerVersion(r), proto: proto, serveAddr: peerAddr(r), done: make(chan struct{}),
 		pending: make(map[string]*relayConn), connIDs: make(map[uint64]string), legOf: make(map[uint64]*relayLeg),
+		via: make(map[uint64]string),
 	}
 }
 
@@ -1191,7 +1193,7 @@ func (h *tunnelHub) handleConnect(w http.ResponseWriter, r *http.Request) {
 	}
 	client := tunnel.NewStream(ws)
 	client.SetRemote(peerAddr(r))
-	h.relay(t, connID, client)
+	h.relay(t, connID, client, viaWS)
 }
 
 // admitLocal is admit for a listener of this process whose target is a
@@ -1236,14 +1238,21 @@ func (h *tunnelHub) dialLocal(word, token, from string) (net.Conn, error) {
 	hubEnd, ours := newMemPipe("relay hub", from)
 	client := tunnel.NewStream(tunnel.NewFramed(hubEnd))
 	client.SetRemote(from)
-	go h.relay(t, connID, client)
+	go h.relay(t, connID, client, viaLocal)
 	return tunnel.NewStream(tunnel.NewFramed(ours)), nil
 }
 
-// relay carries one connection, whose connecting side's leg is client,
-// once it has its id: it asks the serving side for its leg and pipes the
-// two.
-func (h *tunnelHub) relay(t *relayTunnel, connID string, client *tunnel.Stream) {
+// How a side of a tunnel reaches the hub, for the console.
+const (
+	viaWS    = "ws"
+	viaQUIC  = "quic"
+	viaLocal = "local" // a listener of this process, in memory: connecting side only
+)
+
+// relay carries one connection, whose connecting side's leg is client and
+// came via, once it has its id: it asks the serving side for its leg and
+// pipes the two.
+func (h *tunnelHub) relay(t *relayTunnel, connID string, client *tunnel.Stream, via string) {
 	id, start, l := connIDs.Add(1), time.Now(), t.stats
 	l.active.Add(1)
 	defer l.release()
@@ -1263,7 +1272,7 @@ func (h *tunnelHub) relay(t *relayTunnel, connID string, client *tunnel.Stream) 
 	// lines appear in the order of the counts. The id is the one both
 	// pf-clients log.
 	t.mu.Lock()
-	t.connIDs[id] = connID
+	t.connIDs[id], t.via[id] = connID, via
 	if served.leg != nil {
 		t.legOf[id] = served.leg
 	}
@@ -1294,6 +1303,7 @@ func (h *tunnelHub) relay(t *relayTunnel, connID string, client *tunnel.Stream) 
 		t.mu.Lock()
 		delete(t.connIDs, id)
 		delete(t.legOf, id)
+		delete(t.via, id)
 		log.Printf("relay: %s: connection %s closed after %s: app->target %s, target->app %s; %s; %d active, %d total",
 			t.label(), connID[:8], tunnel.FormatAge(time.Since(start)),
 			tunnel.FormatBytes(int64(end.BytesUp)), tunnel.FormatBytes(int64(end.BytesDown)), how, len(t.connIDs), t.opened)
@@ -1502,6 +1512,10 @@ type relayWordSnapshot struct {
 type relaySession struct {
 	pipeSnapshot
 	ConnID string `json:"connId"`
+	// ClientTransport is how the connecting side reached the hub: "ws",
+	// "quic", or "local" for a listener of this server. The serving side's is
+	// the word's Transport.
+	ClientTransport string `json:"clientTransport,omitempty"`
 	// Leg and Carried: the reusable leg it runs on, and how many
 	// connections that leg has carried, this one included (protocol 2).
 	Leg     int `json:"leg,omitempty"`
@@ -1570,7 +1584,7 @@ func (h *tunnelHub) snapshot() relayState {
 			ws.Reused, ws.MinIdle, ws.MaxIdle, ws.IdleSec = t.reused.Load(), rs.MinIdle, rs.MaxIdle, rs.IdleSec
 			t.mu.Lock()
 			for _, p := range ls.Pipes {
-				rsn := relaySession{pipeSnapshot: p, ConnID: t.connIDs[p.ID]}
+				rsn := relaySession{pipeSnapshot: p, ConnID: t.connIDs[p.ID], ClientTransport: t.via[p.ID]}
 				if leg := t.legOf[p.ID]; leg != nil {
 					rsn.Leg, rsn.Carried = leg.id, leg.carried
 				}

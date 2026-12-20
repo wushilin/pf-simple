@@ -1278,10 +1278,22 @@
              "conns": {
               "type": "integer"
              },
+             "transport": {
+              "type": "string",
+              "enum": ["ws", "quic"],
+              "description": "How the serving side reaches the hub; left out when nobody serves the word"
+             },
              "sessions": {
               "type": "array",
               "items": {
-               "type": "object"
+               "type": "object",
+               "properties": {
+                "clientTransport": {
+                 "type": "string",
+                 "enum": ["ws", "quic", "local"],
+                 "description": "How the connecting side reached the hub; local is a listener of this server, in memory"
+                }
+               }
               }
              },
              "orphan": {
