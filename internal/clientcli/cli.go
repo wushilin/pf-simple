@@ -124,6 +124,9 @@ on both sides, with the speed since the summary before:
 
   [k3f9-x2mq-7hpa] stats: up 1.2 MiB (20.5 KiB/s), down 3.4 GiB (58.1 MiB/s); connections: 1 active, 12 total, 0 failed; tunnel UP for 3h2m10s
 
+On a terminal the log is in colors; set $NO_COLOR to turn them off. In a file
+or a pipe it is plain text.
+
 Losing the server is logged as DISCONNECTED and its return as RECONNECTED by
 "serve", and as the tunnel being DOWN, with what is wrong, and UP again by
 "connect".
@@ -161,6 +164,9 @@ func named(s string) string {
 func Main(p Program) {
 	prog, version = p, p.Version
 	log.SetFlags(log.Ltime)
+	if wantsColor(os.Stderr, os.Getenv) {
+		log.SetOutput(colorWriter{os.Stderr})
+	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, prog.Name+":", err)
 		os.Exit(1)

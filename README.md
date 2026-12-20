@@ -921,6 +921,8 @@ How it behaves:
   ```
   [k3f9-x2mq-7hpa] stats: up 1.2 MiB (20.5 KiB/s), down 3.4 GiB (58.1 MiB/s); connections: 1 active, 12 total, 0 failed; tunnel UP for 3h2m10s
   ```
+- On a terminal the clients' logs are in colors, unless `$NO_COLOR` is set. In
+  a file or a pipe they are plain text.
 - Losing the server, and getting it back, stands out in the log:
 
   ```
