@@ -111,7 +111,7 @@ listen = "127.0.0.1:18222"
 password = "change-me"        # or leave out to use $PF_PASSWORD
 
 [[forward]]
-name = "HTTP"                 # optional; the console shows "HTTP [0.0.0.0:8080]"
+name = "HTTP"                 # optional; the console shows "HTTP [tcp:0.0.0.0:8080]"
 listen = "0.0.0.0:8080"
 target = "10.0.0.6:8080"
 
