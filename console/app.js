@@ -539,7 +539,7 @@ function pipeState(p) {
 function matches(p, l) {
   const f = ui.filter;
   if (!f) return true;
-  const hay = `#${p.id} ${p.clientRemote} ${p.clientLocal} ${p.upstreamLocal} ${p.upstreamRemote} ${l.name} ${l.listen} ${l.target}`.toLowerCase();
+  const hay = `#${p.id} ${p.clientRemote} ${p.clientLocal} ${p.upstreamLocal} ${p.upstreamRemote} ${l.name} ${shownListen(l.listen)} ${l.target}`.toLowerCase();
   return hay.includes(f);
 }
 
@@ -709,7 +709,7 @@ function renderRows(lr) {
   if (want.length === 0) {
     const none = l.pipeCount === 0;
     lr.sleepy.hidden = !none;
-    const label = l.name ? `${l.name} [${l.listen}]` : l.listen;
+    const label = listenerLabel(l);
     const idle = l.running ? `No active pipes. Connections to ${label} show up here.` : `${label} is stopped. Start it to accept connections.`;
     setText(lr.emptyText, none ? idle : `No pipes match “${ui.filter}”.`);
   }
@@ -741,7 +741,7 @@ function paint() {
     if (ui.filter) matched += l.pipes.filter((p) => matches(p, l)).length;
     lr.lname.hidden = !l.name;
     setText(lr.lname, l.name || "");
-    setText(lr.listen, l.name ? `[${l.listen}]` : l.listen);
+    setText(lr.listen, l.name ? `[${shownListen(l.listen)}]` : shownListen(l.listen));
     lr.listen.classList.toggle("bracketed", !!l.name);
     setText(lr.target, l.target);
     lr.probeBtn.hidden = isUDP(l.listen); // UDP does not say whether anyone is there
@@ -917,8 +917,13 @@ function onProbeListener(id, btn) {
 const UDP_RE = /^\s*udp:/i;
 function isUDP(listen) { return UDP_RE.test(listen); }
 
+// The server writes a TCP listen address without a prefix. The console shows
+// one, so that both kinds look alike.
+const TCP_RE = /^\s*tcp:/i;
+function shownListen(listen) { return isUDP(listen) ? listen : `tcp:${listen}`; }
+
 function listenerLabel(l) {
-  return l.name ? `${l.name} [${l.listen}]` : l.listen;
+  return l.name ? `${l.name} [${shownListen(l.listen)}]` : shownListen(l.listen);
 }
 
 function onStartStop(id) {
@@ -1095,9 +1100,16 @@ function syncTargetKind() {
 }
 ["f-kind-tcp", "f-kind-udp", "f-kind-relay"].forEach((id) => $(id).addEventListener("change", syncTargetKind));
 $("f-listen").addEventListener("change", () => { // udp:53 typed as on the command line
-  if (!isUDP($("f-listen").value)) return;
-  $("f-listen").value = $("f-listen").value.replace(UDP_RE, "");
-  $("f-kind-udp").checked = true;
+  const typed = $("f-listen").value;
+  if (TCP_RE.test(typed)) { // as the list shows it; a relay tunnel is TCP too
+    $("f-listen").value = typed.replace(TCP_RE, "");
+    if ($("f-kind-udp").checked) $("f-kind-tcp").checked = true;
+  } else if (isUDP(typed)) {
+    $("f-listen").value = typed.replace(UDP_RE, "");
+    $("f-kind-udp").checked = true;
+  } else {
+    return;
+  }
   syncTargetKind();
 });
 $("f-relay-hub").addEventListener("input", syncTargetKind);
@@ -1178,7 +1190,7 @@ $("editor-form").addEventListener("submit", (ev) => {
   req
     .then(() => {
       $("editor").close();
-      toast(was ? `Saved ${spec.name || spec.listen}` : `Added and started ${spec.name || spec.listen}`);
+      toast(was ? `Saved ${spec.name || shownListen(spec.listen)}` : `Added and started ${spec.name || shownListen(spec.listen)}`);
     })
     .catch((e) => setText($("editor-error"), e.message))
     .finally(() => { btn.disabled = false; });

@@ -314,7 +314,15 @@ func echoThrough(t *testing.T, addr string) {
 func serveWord(t *testing.T, f *relayFixture, target, clientToken string, quic bool) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
+	t.Cleanup(func() {
+		cancel()
+		// The next subtest may serve the same word: it must not take this
+		// tunnel, about to close, for its own.
+		waitFor(t, "the word to be given up", func() bool {
+			_, err := f.hub.admitLocal(testWord, clientToken)
+			return err != nil
+		})
+	})
 	c := f.client(t, testWord, testServeToken)
 	if quic {
 		c = f.quicClient(t, testWord, testServeToken)
@@ -348,9 +356,14 @@ func TestRelayListenerLocalHub(t *testing.T) {
 			}
 			// A wrong token is refused at once, and the client is reset.
 			bad, badStats := startRelayListener(t, listenerSpec{RelayWord: testWord, RelayClientToken: "wrong-token-123"})
-			c := dial(t, bad)
-			if _, err := c.Read(make([]byte, 1)); err == nil {
-				t.Fatal("read through a refused tunnel")
+			// The reset may come before the dial has returned.
+			if c, err := net.Dial("tcp", bad); err == nil {
+				_ = c.SetDeadline(time.Now().Add(15 * time.Second))
+				_, err = c.Read(make([]byte, 1))
+				c.Close()
+				if err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+					t.Fatalf("a refused tunnel was not reset: %v", err)
+				}
 			}
 			waitFor(t, "the failure to be counted", func() bool { return badStats.failed.Load() == 1 })
 		})

@@ -1958,7 +1958,7 @@
      },
      "listen": {
       "type": "string",
-      "description": "Port, or host:port. A bare port binds every interface. udp: in front (udp:53, udp:0.0.0.0:53) forwards UDP, which takes a target only: no relay tunnel, maxConnections or lowLatency"
+      "description": "Port, or host:port. A bare port binds every interface. udp: in front (udp:53, udp:0.0.0.0:53) forwards UDP, which takes a target only: no relay tunnel, maxConnections or lowLatency. tcp: in front, or no prefix, forwards TCP; responses give TCP addresses without the prefix"
      },
      "target": {
       "type": "string",

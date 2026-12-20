@@ -167,7 +167,7 @@ target = "127.0.0.1:%s"
 	// The config file now holds both listeners and the untouched [console].
 	data := readFile(t, path)
 	for _, want := range []string{`password = "secret@pw"`, `allow_target_hosts = ["127.0.0.1"]`, `allow_bind_ports = "1024-65535"`,
-		`name = "Fixed"`, `name = "Echo"`, `listen = "` + addr + `"`, "max_connections = 5", `per_connection_max_speed = "10MiB/s"`} {
+		`name = "Fixed"`, `name = "Echo"`, `listen = "tcp:` + addr + `"`, "max_connections = 5", `per_connection_max_speed = "10MiB/s"`} {
 		if !strings.Contains(data, want) {
 			t.Errorf("config lacks %s:\n%s", want, data)
 		}

@@ -82,8 +82,8 @@ password = "change-me"
 # One [[forward]] table per listener. listen and target are required. A file
 # may also have no forwards and only a [console].
 [[forward]]
-name = "HTTP"                 # optional; the console shows "HTTP [0.0.0.0:8080]"
-listen = "0.0.0.0:8080"
+name = "HTTP"                 # optional; the console shows "HTTP [tcp:0.0.0.0:8080]"
+listen = "tcp:0.0.0.0:8080"   # tcp: may be left out
 target = "10.0.0.6:8080"
 
 [[forward]]
@@ -116,7 +116,7 @@ per_connection_max_speed = "15MiB/s"  # optional; the cap for each pipe
 # listen = "udp:0.0.0.0:53"
 # target = "10.0.0.6:53"
 
-# Without a name the console shows the listen address, as on the command line.
+# Without a name the console shows only the listen address.
 # A relay tunnel as the target: a word served on this server's own hub, or,
 # with relay_hub, on a remote one. The word and client token are encrypted
 # in this file on the next save (key: this file's name with .key).
