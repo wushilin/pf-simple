@@ -78,6 +78,10 @@ type Client struct {
 	// alt is a transport other than WebSocket, attached by pfrelayquic
 	// (alt.go); nil for WebSocket.
 	alt relayhook.Transport
+
+	// poke makes Watch check at once: a connection just failed for a reason
+	// that may be the tunnel's.
+	poke chan struct{}
 }
 
 // Close releases what the client keeps between requests: its idle HTTP
@@ -106,7 +110,7 @@ func NewClient(base, word string, tlsConfig *tls.Config) (*Client, error) {
 	// keeps reusing it.
 	transport := &http.Transport{TLSClientConfig: tlsConfig, IdleConnTimeout: 90 * time.Second, MaxIdleConnsPerHost: 1}
 	return &Client{
-		base: base, word: word, tls: tlsConfig,
+		base: base, word: word, tls: tlsConfig, poke: make(chan struct{}, 1),
 		http: &http.Client{Timeout: tunnel.HandshakeLimit, Transport: transport},
 	}, nil
 }
@@ -461,6 +465,7 @@ func (c *Client) serve(ctx context.Context, target string, open func(reg *regist
 	h.Set(tunnel.HeaderName, url.QueryEscape(c.Name))
 	rt := timing()
 	backoff, served := rt.min, false
+	lost := time.Now() // since when there is no registration
 	for attempt := 1; ; attempt++ {
 		ws, err := c.dial(ctx, "serve", h)
 		if ctx.Err() != nil {
@@ -478,13 +483,9 @@ func (c *Client) serve(ctx context.Context, target string, open func(reg *regist
 			if !served && errors.As(err, &se) && se.Final() {
 				return explain(err)
 			}
-			c.logf("cannot register with %s (%v); attempt %d, trying again in %s", c.base, explain(err), attempt, backoff)
+			c.logNotServing(err, served, lost, attempt, backoff)
 		} else {
-			if served {
-				c.logf("registered again with %s after %d attempt(s): serving %q, tunnel %s -> %s", c.base, attempt, c.Name, c.wordLabel(), target)
-			} else {
-				c.logf("registered with %s: serving %q, tunnel %s -> %s", c.base, c.Name, c.wordLabel(), target)
-			}
+			c.logServing("", target, served, lost, attempt)
 			served, attempt = true, 0
 			started := time.Now()
 			if up != nil {
@@ -509,7 +510,8 @@ func (c *Client) serve(ctx context.Context, target string, open func(reg *regist
 			if time.Since(started) >= rt.settled {
 				backoff = rt.min
 			}
-			c.logf("lost the server after %s (%v); its connections are closed; registering again in %s", tunnel.FormatAge(time.Since(started)), err, backoff)
+			lost = time.Now()
+			c.logLost(err, started, backoff)
 		}
 		if !sleep(ctx, backoff) {
 			return nil
@@ -518,16 +520,42 @@ func (c *Client) serve(ctx context.Context, target string, open func(reg *regist
 	}
 }
 
+// logServing reports a registration: the first, or the one that ends an
+// outage that began at lost. over is " over QUIC", or empty.
+func (c *Client) logServing(over, target string, again bool, lost time.Time, attempts int) {
+	if again {
+		c.logf("RECONNECTED to %s%s after %s offline (%d attempt(s)): serving %q -> %s again", c.base, over, tunnel.FormatAge(time.Since(lost)), attempts, c.Name, target)
+		return
+	}
+	c.logf("CONNECTED to %s%s: serving %q -> %s", c.base, over, c.Name, target)
+}
+
+// logNotServing reports an attempt to register that failed.
+func (c *Client) logNotServing(err error, again bool, lost time.Time, attempt int, pause time.Duration) {
+	what := "not connected yet"
+	if again {
+		what = "still DISCONNECTED"
+	}
+	c.logf("%s after %s: cannot register with %s (%v); attempt %d, trying again in %s", what, tunnel.FormatAge(time.Since(lost)), c.base, explain(err), attempt, pause)
+}
+
+// logLost reports a registration, made at started, that just ended.
+func (c *Client) logLost(err error, started time.Time, pause time.Duration) {
+	c.logf("DISCONNECTED from %s after %s (%v): the tunnel is down and its connections are closed; reconnecting in %s", c.base, tunnel.FormatAge(time.Since(started)), err, pause)
+}
+
 // Watch checks, until ctx ends, whether the tunnel can be reached, and
 // says so in the log. It is for the connecting side, which keeps listening
 // either way: a tunnel that is not there yet, or goes away, costs nothing
 // but refused connections until it is back. Events.OnTunnel hears the
 // first result and then every change: up, or down with why. A tunnel that
-// is up is checked every 30 seconds; one that is down sooner, from 1
-// second doubling to 30.
+// is up is checked every 30 seconds, and at once when a connection fails;
+// one that is down sooner, from 1 second doubling to 30.
 func (c *Client) Watch(ctx context.Context) {
 	rt := timing()
 	backoff, up := rt.min, false
+	var down outage     // what is wrong now, while not up
+	since := time.Now() // when it went up or down
 	for first := true; ; first = false {
 		err := c.Check(ctx)
 		if ctx.Err() != nil {
@@ -536,30 +564,102 @@ func (c *Client) Watch(ctx context.Context) {
 		if c.Events.OnTunnel != nil && (first || up != (err == nil)) {
 			c.Events.OnTunnel(err == nil, err)
 		}
-		wait := rt.recheck
-		switch {
-		case err == nil:
+		if err == nil {
+			switch {
+			case first:
+				c.logf("the tunnel is UP: %s answers and the other side is serving", c.base)
+			case !up:
+				c.logf("the tunnel is UP again after %s down", tunnel.FormatAge(time.Since(since)))
+			}
 			if !up {
-				c.logf("the tunnel is up")
+				since = time.Now()
 			}
 			up, backoff = true, rt.min
-		case errors.As(err, new(*tunnel.ProtoError)):
-			if up || first {
-				c.logf("%v; connections are refused meanwhile, and this keeps checking", err)
+			if !c.sleepUnlessPoked(ctx, rt.recheck, rt.min) {
+				return
 			}
-			up, wait = false, backoff
-			backoff = min(backoff*2, rt.max)
-		default:
-			if up || first {
-				c.logf("the tunnel is not available (%v): the word is wrong, nobody is serving it yet, or it asks for a client token that was not given; connections are refused until it is, and this keeps checking", err)
-			}
-			up, wait = false, backoff
-			backoff = min(backoff*2, rt.max)
+			continue
 		}
-		if !sleep(ctx, wait) {
+		if now := outageOf(err); up || first || now != down {
+			was := ""
+			if up {
+				was = " after " + tunnel.FormatAge(time.Since(since)) + " up"
+				since = time.Now()
+			}
+			down = now
+			c.logf("the tunnel is DOWN%s: %s; new connections are refused until it is back, and this keeps checking", was, now.describe(c.base, explain(err)))
+		}
+		up = false
+		if !sleep(ctx, backoff) {
 			return
 		}
+		backoff = min(backoff*2, rt.max)
 	}
+}
+
+// outage is what keeps a tunnel from the connecting side, as far as it can
+// tell.
+type outage int
+
+const (
+	outageServer  outage = iota + 1 // the server does not answer
+	outageTunnel                    // it answers, and refuses the word
+	outageTrouble                   // it answers with something else
+	outageTooOld                    // it cannot do what was asked
+)
+
+func outageOf(err error) outage {
+	var se *tunnel.StatusError
+	switch {
+	case errors.As(err, new(*tunnel.ProtoError)):
+		return outageTooOld
+	case errors.Is(err, ErrAccessDenied), errors.As(err, &se) && se.Code == http.StatusForbidden:
+		return outageTunnel
+	case se != nil:
+		return outageTrouble
+	}
+	return outageServer
+}
+
+func (o outage) describe(base string, err error) string {
+	switch o {
+	case outageServer:
+		return fmt.Sprintf("cannot reach the server %s (%v)", base, err)
+	case outageTunnel:
+		return fmt.Sprintf("the server %s is there, but nobody is serving this tunnel (or the word or client token is wrong)", base)
+	case outageTrouble:
+		return fmt.Sprintf("the server %s refused (%v)", base, err)
+	}
+	return err.Error()
+}
+
+// checkSoon wakes Watch, if it thinks the tunnel is up, when err may mean
+// that it is not.
+func (c *Client) checkSoon(err error) {
+	if err == nil || errors.As(err, new(*tunnel.RemoteError)) {
+		return // the other end's own trouble, which came through the tunnel
+	}
+	select {
+	case c.poke <- struct{}{}:
+	default:
+	}
+}
+
+// sleepUnlessPoked waits for d, or less if a connection fails meanwhile,
+// but for least in any case. It reports whether ctx is still alive.
+func (c *Client) sleepUnlessPoked(ctx context.Context, d, least time.Duration) bool {
+	if !sleep(ctx, least) {
+		return false
+	}
+	t := time.NewTimer(d - least)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-c.poke:
+	case <-t.C:
+	}
+	return true
 }
 
 // control runs one control channel until it fails.
@@ -945,12 +1045,13 @@ func (c *Client) carry(ctx context.Context, local HalfCloser, from string) error
 	stream, fullID, err := c.connectStream(ctx)
 	if err != nil {
 		_ = local.Close()
+		c.checkSoon(err)
 		err = explain(err)
 		c.logf("connection from %s refused: %v", from, err)
 		return err
 	}
 	id := short(fullID)
-	started := c.logOpen(id, from+" -> tunnel "+c.wordLabel())
+	started := c.logOpen(id, from+" -> tunnel")
 	stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
 	defer stop()
 	rec := c.reg.add(fullID, SideConnect, stream)
@@ -958,6 +1059,9 @@ func (c *Client) carry(ctx context.Context, local HalfCloser, from string) error
 	e := bridge(ctx, stream, local, partyConnect, rec, nil)
 	c.closed(rec, e.err)
 	c.logEnd(id, started, e, false)
+	if ctx.Err() == nil {
+		c.checkSoon(e.err)
+	}
 	if e.err != nil {
 		return &endError{e.reason, e.err}
 	}

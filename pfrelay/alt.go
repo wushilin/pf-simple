@@ -80,6 +80,7 @@ func (r *registration) takeAlt(id string) relayhook.Open {
 func (c *Client) serveAlt(ctx context.Context, target string, open func(reg *registration, id string, leg *tunnel.Stream), up func(bool)) error {
 	rt := timing()
 	backoff, served := rt.min, false
+	lost := time.Now() // since when there is no registration
 	for attempt := 1; ; attempt++ {
 		alt, err := c.alt.Register(ctx, c.params(), target)
 		if ctx.Err() != nil {
@@ -96,13 +97,9 @@ func (c *Client) serveAlt(ctx context.Context, target string, open func(reg *reg
 			if !served && errors.As(err, &se) && se.Final() {
 				return explain(err)
 			}
-			c.logf("cannot register with %s (%v); attempt %d, trying again in %s", c.base, explain(err), attempt, backoff)
+			c.logNotServing(err, served, lost, attempt, backoff)
 		} else {
-			if served {
-				c.logf("registered again with %s over QUIC after %d attempt(s): serving %q, tunnel %s -> %s", c.base, attempt, c.Name, c.wordLabel(), target)
-			} else {
-				c.logf("registered with %s over QUIC: serving %q, tunnel %s -> %s", c.base, c.Name, c.wordLabel(), target)
-			}
+			c.logServing(" over QUIC", target, served, lost, attempt)
 			served, attempt = true, 0
 			started := time.Now()
 			if up != nil {
@@ -132,7 +129,8 @@ func (c *Client) serveAlt(ctx context.Context, target string, open func(reg *reg
 			if time.Since(started) >= rt.settled {
 				backoff = rt.min
 			}
-			c.logf("lost the server after %s (%v); its connections are closed; registering again in %s", tunnel.FormatAge(time.Since(started)), err, backoff)
+			lost = time.Now()
+			c.logLost(err, started, backoff)
 		}
 		if !sleep(ctx, backoff) {
 			return nil

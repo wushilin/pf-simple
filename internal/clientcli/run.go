@@ -21,7 +21,9 @@ func makeClient(server string, f forward, serveToken, exchangeID string, tlsConf
 	}
 	client.Name, client.ClientToken, client.Agent = f.name, f.clientToken, prog.Name+" "+version
 	client.ServeToken = serveToken
-	label := client.Label()
+	// The whole word: the log is this user's own, and says which tunnel to
+	// connect to. It is then in no message itself.
+	label := f.word
 	if exchangeID != "" {
 		label = exchangeID + " " + label
 	}
@@ -30,7 +32,7 @@ func makeClient(server string, f forward, serveToken, exchangeID string, tlsConf
 	return client, nil
 }
 
-func runJobs(ctx context.Context, jobs []job) error {
+func runJobs(ctx context.Context, jobs []job, every time.Duration) error {
 	listeners := make([]net.Listener, len(jobs))
 	for i, j := range jobs {
 		if j.command != "connect" {
@@ -77,7 +79,7 @@ func runJobs(ctx context.Context, jobs []job) error {
 		if err == nil {
 			return nil
 		}
-		return fmt.Errorf("%s [%s %s]: %w", jobs[i].table, jobs[i].exchange.ID, clients[i].Label(), err)
+		return fmt.Errorf("%s [%s %s]: %w", jobs[i].table, jobs[i].exchange.ID, jobs[i].word, err)
 	}
 	if err := together(ctx, len(jobs), func(ctx context.Context, i int) error {
 		if listeners[i] == nil {
@@ -96,19 +98,18 @@ func runJobs(ctx context.Context, jobs []job) error {
 		}
 	}
 	return together(ctx, len(jobs), func(ctx context.Context, i int) error {
+		m := newMonitor(clients[i], listeners[i] == nil, every)
 		if ln := listeners[i]; ln != nil {
-			return whose(i, watchAndConnect(ctx, clients[i], ln))
+			return whose(i, m.during(func() error { return watchAndConnect(ctx, clients[i], ln) }))
 		}
-		return whose(i, serveJob(ctx, clients[i], jobs[i].endpoint))
+		return whose(i, m.during(func() error { return serveJob(ctx, clients[i], m, jobs[i].endpoint) }))
 	})
 }
 
-func serveJob(ctx context.Context, client *pfrelay.Client, target string) error {
-	registered := false
-	client.Events.OnServing = func(up bool) { registered = registered || up }
+func serveJob(ctx context.Context, client *pfrelay.Client, m *monitor, target string) error {
 	for {
 		err := client.Serve(ctx, target)
-		if err == nil || !registered {
+		if err == nil || !m.wasUp() {
 			return err
 		}
 		// The SDK reports a protocol mismatch even after a successful

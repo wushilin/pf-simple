@@ -168,8 +168,8 @@ bind_mode = "0660"
 	if _, err := os.Lstat(socket); !os.IsNotExist(err) {
 		t.Fatalf("socket after SIGTERM: %v", err)
 	}
-	for _, want := range []string{"[first k3f9-…] serve target", "[first k3f9-…] connect listening",
-		"[second zz22-…] serve target", "[second zz22-…] connect listening", "unix:" + socket + " -> tunnel"} {
+	for _, want := range []string{"[first k3f9-x2mq-7hpa] serve target", "[first k3f9-x2mq-7hpa] connect listening",
+		"[second zz22-zz33-zz44] serve target", "[second zz22-zz33-zz44] connect listening", "unix:" + socket + " -> tunnel"} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("missing log %q in %s", want, logs)
 		}
@@ -252,8 +252,8 @@ func TestUnifiedClientRelayStartupFailure(t *testing.T) {
 	for _, tt := range []struct {
 		name, endpoint, connectToken, want string
 	}{
-		{"registration refused", f.url, "", "serve #1 [test k3f9-…]: access denied"},
-		{"old protocol", old.URL, "open-sesame", "connect #1 [test zz22-…]: this server is too old"},
+		{"registration refused", f.url, "", "serve #1 [test k3f9-x2mq-7hpa]: access denied"},
+		{"old protocol", old.URL, "open-sesame", "connect #1 [test zz22-zz33-zz44]: this server is too old"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			cmd, logs := runUnifiedClient(t, fmt.Sprintf(`

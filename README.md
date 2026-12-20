@@ -813,6 +813,7 @@ protocol in use. The rules for changing the protocol are in
 | `-t`, `--client-token` | A second secret on top of the word. Given to `serve`, `connect` needs the same one. Defaults to `$PF_CLIENT_TOKEN`. |
 | `--ca` | Trust the server's certificate if this CA issued it: a PEM file, such as `ca.pem` of a pf-simple that [serves https itself](#https-without-a-proxy). |
 | `-k`, `--insecure` | Do not verify the server's certificate. |
+| `--stats-interval` | How often to log a summary of the traffic, such as `30s` or `5m`. `1m` by default, `0` for never. |
 | `-c`, `--config` | Read everything from a TOML file instead; cannot be combined with other arguments. |
 
 With `-c`, the parameters come from a file, and one file can serve both
@@ -826,6 +827,7 @@ name = "Office SSH"
 serve_token = "..."              # or $PF_SERVE_TOKEN; chmod 600 the file
 client_token = "..."             # optional, both commands; or $PF_CLIENT_TOKEN
 listen = "2222"                  # for: pf-client connect -c client.toml
+stats_interval = "5m"            # optional; also at the top of a multi-tunnel file
 ```
 
 ### Multi-tunnel client configuration
@@ -869,8 +871,8 @@ starting the tunnels and validates the entire file before opening a listener.
 An incompatible protocol discovered during startup or
 an outright refusal of a first registration stops the whole run. Once
 registered, each serve reconnects independently. Startup summaries and
-tunnel logs use the exchange and the shortened word, such as
-`[office k3f9-…]`.
+tunnel logs use the exchange and the word, such as
+`[office k3f9-x2mq-7hpa]`.
 
 Without `-k`, a certificate that does not verify (self-signed, private CA)
 is shown with its subject and SHA-256 fingerprint, and `pf-client` asks
@@ -882,8 +884,8 @@ How it behaves:
 - Both commands are meant to be started once and left. `serve` registers
   again whenever it loses the server, pausing 1s, 2s, 4s ... up to 30s
   between attempts and starting over from 1s once it has been up for a
-  minute. `connect` keeps listening whether or not the tunnel is up and logs
-  when that changes. Only a mistake stops them: a malformed argument, or
+  minute. `connect` keeps listening whether or not the tunnel is up. It
+  checks every 30 seconds, and at once when a connection fails. Only a mistake stops them: a malformed argument, or
   the server refusing the very first `serve` (a wrong serve token, or a
   word that belongs to another token).
 - Whatever breaks, at any point of the chain, every party lets go: the side
@@ -891,7 +893,7 @@ How it behaves:
   A link that goes silent without closing is noticed after 30 seconds
   without a keepalive (one is sent every 10).
 - Both clients and the server log every connection when it opens and when
-  it closes, under the tunnel it belongs to (the first group of its word)
+  it closes, under the tunnel it belongs to
   and with the same connection id in all three logs. Each line ends with
   how many connections that tunnel carries now and how many it has carried
   in all: since the program started for a client, since the tunnel was
@@ -901,13 +903,33 @@ How it behaves:
 
   ```
   # pf-client serve
-  [k3f9-…] connection 61578a5b opened: tunnel -> 192.168.44.132:22; 2 active, 12 total
-  [k3f9-…] connection 61578a5b closed after 2h3m10s: app->target 86 B, target->app 3.0 MiB; the target reset its connection to pf-client serve; 1 active, 12 total
+  [k3f9-x2mq-7hpa] connection 61578a5b opened: tunnel -> 192.168.44.132:22; 2 active, 12 total
+  [k3f9-x2mq-7hpa] connection 61578a5b closed after 2h3m10s: app->target 86 B, target->app 3.0 MiB; the target reset its connection to pf-client serve; 1 active, 12 total
   # pf-client connect
-  [k3f9-…] connection 61578a5b opened: 127.0.0.1:50412 -> tunnel k3f9-…; 2 active, 12 total
+  [k3f9-x2mq-7hpa] connection 61578a5b opened: 127.0.0.1:50412 -> tunnel; 2 active, 12 total
   # pf-simple
   relay: k3f9-… "Office SSH": connection 61578a5b opened: 203.0.113.7:50413 -> 198.51.100.9:41822; 2 active, 12 total
   relay: k3f9-… "Office SSH": connection 61578a5b closed after 2h3m10s: app->target 86 B, target->app 3.0 MiB; closed; 1 active, 12 total
+  ```
+
+  The clients log the whole word, which is the tunnel's secret: keep their
+  logs as private as the word. The server's log has only its first group.
+- Once a minute (`--stats-interval`) the clients sum the tunnel up. "up" is
+  what went to the target and "down" what came from it, on both sides, with
+  the speed since the summary before. An idle tunnel that is up logs none.
+
+  ```
+  [k3f9-x2mq-7hpa] stats: up 1.2 MiB (20.5 KiB/s), down 3.4 GiB (58.1 MiB/s); connections: 1 active, 12 total, 0 failed; tunnel UP for 3h2m10s
+  ```
+- Losing the server, and getting it back, stands out in the log:
+
+  ```
+  # pf-client serve
+  [k3f9-x2mq-7hpa] DISCONNECTED from https://relay.example.com/pf after 3h2m (EOF): the tunnel is down and its connections are closed; reconnecting in 1s
+  [k3f9-x2mq-7hpa] RECONNECTED to https://relay.example.com/pf after 7s offline (3 attempt(s)): serving "Office SSH" -> 192.168.44.132:22 again
+  # pf-client connect, which also says whether the server or the other side is missing
+  [k3f9-x2mq-7hpa] the tunnel is DOWN after 3h2m up: cannot reach the server https://relay.example.com/pf (...); new connections are refused until it is back, and this keeps checking
+  [k3f9-x2mq-7hpa] the tunnel is UP again after 7s down
   ```
 
 - Each forwarded TCP connection is one WebSocket from each side, joined at
