@@ -1033,7 +1033,8 @@ returns the same `*pfrelay.Client`, so everything above works unchanged,
 with the hub reached over QUIC (see [QUIC](#quic-pf-client-quic)).
 
 SDKs for other languages are under [`sdk/`](sdk): `pfrelay` over WebSockets
-and `pfrelay-quic` over QUIC, for Python, Rust and Java. All of them speak
+and `pfrelay-quic` over QUIC, for Python, Rust and Java, and one for Swift
+with both. [`iOS/`](iOS) is an iPhone app built on it. All of them speak
 the
 same protocol, which is specified in [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
 Every SDK has to pass the conformance suite in

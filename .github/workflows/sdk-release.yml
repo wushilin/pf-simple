@@ -192,6 +192,8 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           name: ${{ needs.plan.outputs.sdk }} SDK ${{ needs.plan.outputs.version }}
+          # "Latest" is pf-simple's own: install.sh downloads from there.
+          make_latest: "false"
           files: dist/*
 
   publish-python:

@@ -92,6 +92,26 @@ jobs:
             dist/install.sh
             dist/SHA256SUMS
 
+  # The iPhone app, added to the release once that is out: a Mac build that is
+  # slow or fails holds nothing up. Not signed (iOS/README.md), and with a
+  # checksum file of its own, as SHA256SUMS is published by then.
+  iphone:
+    name: iPhone app
+    needs: release
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          VERSION=${version%%-*} iOS/compile.sh
+          cd iOS/build && shasum -a 256 PFTunnels-unsigned.ipa > PFTunnels-unsigned.ipa.sha256
+      - name: Add it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" iOS/build/PFTunnels-unsigned.ipa iOS/build/PFTunnels-unsigned.ipa.sha256 --clobber
+
   # The Go SDK (github.com/wushilin/pf-simple/pfrelay) is published by the
   # tag itself: no registry, no login. Asking the Go module proxy for the
   # new version makes it available at once, and lists it on pkg.go.dev.
