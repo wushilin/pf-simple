@@ -1,0 +1,34 @@
+[package]
+name = "pfrelay-ffi"
+version = "0.1.0"
+edition = "2021"
+description = "The C interface of pfrelay and pfrelay-quic that the Swift package is built on"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "pfrelay_ffi"
+crate-type = ["staticlib", "lib"]
+
+[dependencies]
+pfrelay = { path = "../../rust" }
+pfrelay-quic = { path = "../../rust-quic" }
+rustls-platform-verifier = "0.7"
+thiserror = "2"
+tokio = { version = "1", features = ["net", "io-util", "rt-multi-thread", "macros"] }
+tokio-util = "0.7"
+uniffi = "=0.33.0"
+
+[features]
+# Only for generating the Swift bindings, never in the library that ships.
+bindgen = ["uniffi/cli"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "debuginfo"

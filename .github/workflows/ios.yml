@@ -1,0 +1,46 @@
+name: iOS
+
+# Builds the Swift SDK's library and the iPhone app on a Mac, and runs the
+# app in the simulator. The app is an artifact of the run, not signed: see
+# iOS/README.md for how to install it.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["iOS/**", "sdk/swift/**", "sdk/rust/**", "sdk/rust-quic/**", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["iOS/**", "sdk/swift/**", "sdk/rust/**", "sdk/rust-quic/**", ".github/workflows/ios.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: iPhone app
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Rust library
+        run: sdk/swift/build-xcframework.sh
+      - name: Swift SDK on the Mac
+        run: swift test --package-path sdk/swift
+      - name: App
+        run: iOS/compile.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PFTunnels
+          path: iOS/build/PFTunnels-unsigned.ipa
+          if-no-files-found: error
+      - name: App in the simulator
+        run: iOS/simulator-test.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulator-test
+          path: |
+            iOS/build/simulator-test/*.png
+            iOS/build/simulator-test/*.log

@@ -42,6 +42,12 @@ jobs:
           - sdk: python-quic
             setup: python3 -m pip install "aioquic>=1.8,<2" && python3 -I -m unittest discover -s sdk/python-quic/tests
             driver: python3 -I sdk/python-quic/driver.py
+          - sdk: swift
+            setup: sdk/swift/build.sh && git diff --exit-code sdk/swift && swift test --package-path sdk/swift && swift build -c release --package-path sdk/swift --product pfrelay-driver
+            driver: env PFRELAY_TRANSPORT=websocket sdk/swift/.build/release/pfrelay-driver
+          - sdk: swift-quic
+            setup: sdk/swift/build.sh && git diff --exit-code sdk/swift && swift test --package-path sdk/swift && swift build -c release --package-path sdk/swift --product pfrelay-driver
+            driver: env PFRELAY_TRANSPORT=quic sdk/swift/.build/release/pfrelay-driver
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

@@ -24,6 +24,8 @@ Where the code lives:
   pf-client and pf-client-quic.
 - `sdk/<language>/` holds the other SDKs, and `sdk/<language>-quic/` their
   QUIC versions.
+- `sdk/swift/` is the Swift SDK for both transports: an API over the Rust
+  SDKs, with no protocol code of its own. `iOS/` is an iPhone app on it.
 - `conformance/` and `conformance_test.go` are the conformance suite,
   which every SDK must pass.
 
