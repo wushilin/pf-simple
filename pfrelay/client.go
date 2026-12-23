@@ -15,7 +15,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -115,29 +114,7 @@ func NewClient(base, word string, tlsConfig *tls.Config) (*Client, error) {
 	}, nil
 }
 
-// normalizeBase checks the relay's address, https://host[:port] and an
-// optional path that is where the hub is mounted (PROTOCOL.md §2), and
-// returns it with that path: https://host[:port]/pf when there is none.
-func normalizeBase(raw string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" {
-		return "", fmt.Errorf("invalid server URL %q: use https://host[:port]/, with the hub's path if it has one", raw)
-	}
-	if u.Scheme != "https" {
-		return "", fmt.Errorf("invalid server URL %q: only https:// is supported", raw)
-	}
-	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" || u.Opaque != "" {
-		return "", fmt.Errorf("invalid server URL %q: give the server's address and the hub's path only, like https://%s/ or https://%s/my-hub-path/", raw, u.Host, u.Host)
-	}
-	if u.RawPath != "" || strings.Contains(u.EscapedPath(), "%") {
-		return "", fmt.Errorf("invalid server URL %q: the path may not hold %%-escapes", raw)
-	}
-	prefix, err := tunnel.CleanPrefix(u.Path)
-	if err != nil {
-		return "", fmt.Errorf("invalid server URL %q: %w", raw, err)
-	}
-	return "https://" + u.Host + prefix, nil
-}
+func normalizeBase(raw string) (string, error) { return tunnel.NormalizeBase(raw) }
 
 // needs lists what a request to endpoint depends on beyond protocol 0.
 func (c *Client) needs(endpoint string) []tunnel.Feature {

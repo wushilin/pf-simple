@@ -219,6 +219,7 @@ type manager struct {
 	configPath string
 	consoleRaw *consoleTable
 	tunnelRaw  *tunnelTable
+	httpsRaw   *httpsTunnelTable
 
 	mu     sync.Mutex
 	ctx    context.Context
@@ -358,7 +359,7 @@ func (m *manager) stopLocked(ml *managedListener, resetPipes bool) {
 	ml.running = false
 	if resetPipes {
 		// 2. Signal every pipe to close, and refuse any that were dialing.
-		pipes.interruptListener(ml.stats)
+		pipes.interruptListener(ml.stats, "listener stopped")
 		// 3. Wait for every connection goroutine to finish.
 		done := make(chan struct{})
 		go func() {
@@ -655,6 +656,19 @@ func (m *manager) saveTunnelQUIC(q quicSettings) error {
 	return m.saveTunnel(func(t *tunnelTable) { t.QUIC = quicTableOf(q) })
 }
 
+// saveHTTPSTunnel writes [https_tunnel]. On failure nothing has changed.
+func (m *manager) saveHTTPSTunnel(t *httpsTunnelTable) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	old := m.httpsRaw
+	m.httpsRaw = t
+	if err := m.saveLocked(); err != nil {
+		m.httpsRaw = old
+		return err
+	}
+	return nil
+}
+
 // saveConsoleTLS writes the console's TLS settings into [console]. On
 // failure nothing has changed.
 func (m *manager) saveConsoleTLS(mode, dir string, names []string) error {
@@ -704,7 +718,7 @@ func (m *manager) saveTunnel(change func(*tunnelTable)) error {
 // loaded, then every config listener in order. It writes a temporary file in
 // the same directory, fsyncs it, and renames it over the old one.
 func (m *manager) saveLocked() error {
-	fc := fileConfig{Console: m.consoleRaw, Tunnel: m.tunnelRaw}
+	fc := fileConfig{Console: m.consoleRaw, Tunnel: m.tunnelRaw, HTTPSTunnel: m.httpsRaw}
 	for _, ml := range m.list {
 		if ml.source != sourceConfig {
 			continue

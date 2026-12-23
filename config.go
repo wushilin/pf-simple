@@ -26,6 +26,8 @@ type settings struct {
 	consoleRaw *consoleTable
 	tunnel     *tunnelSettings // nil when nothing was said about tunnels
 	tunnelRaw  *tunnelTable
+	// httpsTunnel is [https_tunnel], checked; nil when the file has none.
+	httpsTunnel *httpsTunnelTable
 }
 
 type tunnelSettings struct {
@@ -133,6 +135,21 @@ type tenantSpec struct {
 	TokenSHA256 string `toml:"token_sha256"`
 }
 
+// httpsTunnelTable is [https_tunnel]: the HTTPS tunnel (httpstunnel.go), on
+// unless it says enabled = false. The console's HTTPS tunnel tab writes it.
+type httpsTunnelTable struct {
+	Enabled *bool             `toml:"enabled"`
+	Groups  []tunnelGroupSpec `toml:"group,omitempty"`
+}
+
+// tunnelGroupSpec is one [[https_tunnel.group]]: targets, and the tokens
+// that may reach them.
+type tunnelGroupSpec struct {
+	Name    string             `toml:"name"`
+	Targets []tunnelTargetSpec `toml:"target,omitempty"`
+	Tokens  []tenantSpec       `toml:"token,omitempty"`
+}
+
 type consoleSettings struct {
 	addr     string
 	password string
@@ -213,9 +230,11 @@ type listenerSpec struct {
 
 // fileConfig mirrors the TOML file. See pf-simple.example.toml.
 type fileConfig struct {
-	Console *consoleTable  `toml:"console,omitempty"`
-	Tunnel  *tunnelTable   `toml:"tunnel,omitempty"`
-	Forward []listenerSpec `toml:"forward"`
+	Console *consoleTable `toml:"console,omitempty"`
+	Tunnel  *tunnelTable  `toml:"tunnel,omitempty"`
+	// HTTPSTunnel is not part of [tunnel], which is the relay hub.
+	HTTPSTunnel *httpsTunnelTable `toml:"https_tunnel,omitempty"`
+	Forward     []listenerSpec    `toml:"forward"`
 }
 
 const maxNameLen = 64
@@ -410,6 +429,19 @@ func loadConfig(path, envPassword string) (settings, error) {
 		}
 		s.tunnel = &tunnelSettings{enabled: *t.Enabled, anonymous: t.AnonymousServe, tenants: t.Tenants, reuse: reuse, quic: q}
 		s.tunnelRaw = t
+	}
+	if t := fc.HTTPSTunnel; t != nil {
+		if s.console == nil {
+			return settings{}, fmt.Errorf("config %s: [https_tunnel] needs a [console]: it is served on the console's address", path)
+		}
+		if _, err := t.build(nil); err != nil {
+			return settings{}, fmt.Errorf("config %s: [https_tunnel]: %w", path, err)
+		}
+		if t.Enabled == nil {
+			on := true
+			t.Enabled = &on
+		}
+		s.httpsTunnel = t
 	}
 	if len(s.forwards) == 0 && s.console == nil {
 		return settings{}, fmt.Errorf("config %s: nothing to run: add a [[forward]] or a [console]", path)

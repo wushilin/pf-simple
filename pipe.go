@@ -8,6 +8,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/wushilin/pf-simple/internal/httptunnel"
 )
 
 // changes records that something the console shows has changed. The
@@ -126,8 +128,11 @@ func (p *pipe) interrupt(reason string) {
 	p.end()
 	legs := []net.Conn{p.client, p.upstream}
 	for _, conn := range legs {
-		if tcp, ok := conn.(*net.TCPConn); ok {
-			_ = tcp.SetLinger(0)
+		switch x := conn.(type) {
+		case *net.TCPConn:
+			_ = x.SetLinger(0)
+		case *httptunnel.Conn:
+			x.Fail(reason)
 		}
 	}
 	// Both legs at once: a tunnel leg whose peer is not reading can take a
@@ -188,15 +193,18 @@ func (l *listenerStats) release() { l.active.Add(-1) }
 type listenerStats struct {
 	// id is set by the manager before the listener first starts and only
 	// changes while it is stopped; connections read it without a lock.
-	id       int
-	spec     listenerSpec // as configured; written back to the state file
-	name     string       // optional label from the config file
-	listen   string
-	target   string       // host:port, or a relay target's label
-	relay    *relayDialer // nil for a host:port target
-	accepted atomic.Uint64
-	failed   atomic.Uint64 // upstream dial failures
-	rejected atomic.Uint64 // refused because max_connections was reached
+	id     int
+	spec   listenerSpec // as configured; written back to the state file
+	name   string       // optional label from the config file
+	listen string
+	target string       // host:port, or a relay target's label
+	relay  *relayDialer // nil for a host:port target
+	// clientAddr is where the client is, when the socket's own address is a
+	// reverse proxy's (the HTTPS tunnel); empty otherwise.
+	clientAddr string
+	accepted   atomic.Uint64
+	failed     atomic.Uint64 // upstream dial failures
+	rejected   atomic.Uint64 // refused because max_connections was reached
 	// active counts connections from accept until close, including those
 	// still dialing upstream; it enforces maxConns.
 	active   atomic.Int64
@@ -218,6 +226,14 @@ type listenerStats struct {
 	// snapshot time.
 	closedUp   atomic.Uint64
 	closedDown atomic.Uint64
+}
+
+// clientOf is a client's address, for the console.
+func (l *listenerStats) clientOf(client net.Conn) string {
+	if l.clientAddr != "" {
+		return l.clientAddr
+	}
+	return client.RemoteAddr().String()
 }
 
 func newListenerStats(id int, listen, target string) *listenerStats {
@@ -265,7 +281,7 @@ func (r *pipeRegistry) remove(p *pipe) {
 // interruptListener resets every open pipe of one listener and refuses new
 // ones. closing is set under the registry lock, so a connection that was
 // still dialing cannot register after the sweep and slip through.
-func (r *pipeRegistry) interruptListener(l *listenerStats) {
+func (r *pipeRegistry) interruptListener(l *listenerStats, reason string) {
 	r.mu.Lock()
 	l.closing.Store(true)
 	var victims []*pipe
@@ -282,7 +298,7 @@ func (r *pipeRegistry) interruptListener(l *listenerStats) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			p.interrupt("listener stopped")
+			p.interrupt(reason)
 		}()
 	}
 	wg.Wait()
@@ -411,7 +427,7 @@ func (p *pipe) snapshot() pipeSnapshot {
 		ID:             p.id,
 		ListenerID:     p.listener.id,
 		Started:        p.started.UnixMilli(),
-		ClientRemote:   p.client.RemoteAddr().String(),
+		ClientRemote:   p.listener.clientOf(p.client),
 		ClientLocal:    p.client.LocalAddr().String(),
 		UpstreamLocal:  p.upstream.LocalAddr().String(),
 		UpstreamRemote: p.upstream.RemoteAddr().String(),

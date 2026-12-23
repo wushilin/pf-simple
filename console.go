@@ -76,15 +76,16 @@ type consoleSession struct {
 }
 
 type consoleServer struct {
-	probes     probeLimiter // the console's probes of listener targets
-	addr       string
-	host       string
-	password   string
-	started    time.Time
-	mgr        *manager
-	tunnels    *tunnelHub  // nil unless tunnels are on
-	tls        *tlsManager // the listener's own TLS; nil in tests that need none
-	cookieName string
+	probes      probeLimiter // the console's probes of listener targets
+	addr        string
+	host        string
+	password    string
+	started     time.Time
+	mgr         *manager
+	tunnels     *tunnelHub   // nil unless tunnels are on
+	httpsTunnel *httpsTunnel // nil in tests that need none
+	tls         *tlsManager  // the listener's own TLS; nil in tests that need none
+	cookieName  string
 	// prefix is the path everything is served under, the console and the
 	// relay hub alike: consolePrefix, or the one in [console] path.
 	prefix string
@@ -150,6 +151,12 @@ func (s *consoleServer) handler() http.Handler {
 	if s.tunnels != nil {
 		s.tunnels.routes(mux, s.prefix)
 	}
+	if s.httpsTunnel != nil {
+		// Ahead of the routes. What it turns down gets the answer of an
+		// unknown path, which for a PUT would otherwise be 405.
+		mux.HandleFunc("PUT "+p+"/", http.NotFound)
+		return securityHeaders(s.httpsTunnel.handler(p, mux))
+	}
 	return securityHeaders(mux)
 }
 
@@ -173,6 +180,9 @@ func (s *consoleServer) serve(ctx context.Context, ln net.Listener) {
 		<-ctx.Done()
 		if s.tunnels != nil {
 			s.tunnels.closeAll()
+		}
+		if s.httpsTunnel != nil {
+			s.httpsTunnel.closeAll()
 		}
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -351,6 +361,8 @@ type consoleState struct {
 	Manage    manageInfo         `json:"manage"`
 	Relay     *relayState        `json:"relay,omitempty"` // absent on a server without a hub
 	TLS       *tlsState          `json:"tls,omitempty"`
+	// HTTPSTunnel is the HTTPS tunnel's groups, tokens and connections.
+	HTTPSTunnel *httpsTunnelState `json:"httpsTunnel,omitempty"`
 }
 
 func (s *consoleServer) handleState(w http.ResponseWriter, r *http.Request) {
@@ -510,15 +522,21 @@ func (s *consoleServer) state() consoleState {
 		snap := s.tls.snapshot()
 		tlsView = &snap
 	}
+	var tunnelView *httpsTunnelState
+	if s.httpsTunnel != nil {
+		snap := s.httpsTunnel.snapshot(s.prefix)
+		tunnelView = &snap
+	}
 	return consoleState{
-		TLS:       tlsView,
-		Relay:     relay,
-		Version:   version,
-		Host:      s.host,
-		Now:       time.Now().UnixMilli(),
-		Started:   s.started.UnixMilli(),
-		Listeners: s.mgr.snapshot(),
-		Manage:    s.mgr.info(),
+		HTTPSTunnel: tunnelView,
+		TLS:         tlsView,
+		Relay:       relay,
+		Version:     version,
+		Host:        s.host,
+		Now:         time.Now().UnixMilli(),
+		Started:     s.started.UnixMilli(),
+		Listeners:   s.mgr.snapshot(),
+		Manage:      s.mgr.info(),
 	}
 }
 

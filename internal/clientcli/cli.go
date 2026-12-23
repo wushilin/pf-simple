@@ -32,7 +32,7 @@ const usage = `pf-client: reach a TCP port on another machine through a pf-simpl
   pf-client connect <server> <word> <listen>                 reach it on a local port
   pf-client serve|connect -c <file>                          the same, from a config file
   pf-client run -c <file>                                    run all serves and connects
-  pf-client setup ssh-server|ssh-client                      guided setup for SSH
+` + connectRawSummary + `  pf-client setup ssh-server|ssh-client                      guided setup for SSH
   pf-client word                                             print a random word
   pf-client version                                          print this program's version
   pf-client server-version --server <server> --token <t>     ask a server for its version
@@ -131,6 +131,20 @@ Losing the server is logged as DISCONNECTED and its return as RECONNECTED by
 "serve", and as the tunnel being DOWN, with what is wrong, and UP again by
 "connect".
 `
+
+// connectRawSummary is connect-raw in the usage. It goes over https only, so
+// pf-client-quic neither has it nor mentions it.
+const connectRawSummary = `  pf-client connect-raw -c <link> -t <token> -h <host:port> -b <bind:port>
+                                                             reach host:port from the server
+                                                             itself; "connect-raw --help" for more
+`
+
+func helpText() string {
+	if prog.Transport != "websocket" {
+		return named(strings.Replace(usage, connectRawSummary, "", 1))
+	}
+	return usage
+}
 
 // Program is what one command is: its name, version, and how it makes its
 // client.
@@ -249,7 +263,7 @@ func parse(args []string, envToken, envClientToken string, out io.Writer) (*opti
 			flags = append(flags, name)
 			o.insecure = true
 		case "-h", "--help", "help":
-			fmt.Fprint(out, named(usage))
+			fmt.Fprint(out, helpText())
 			return nil, nil
 		case "--version", "-version", "version":
 			fmt.Fprintf(out, "%s %s (tunnel protocol %s)\n", prog.Name, version, pfrelay.ProtoRange(prog.ProtoMin, prog.ProtoMax))
@@ -376,6 +390,9 @@ func (f *forward) check(command, server string) error {
 func run(args []string) error {
 	if len(args) > 0 && args[0] == "setup" {
 		return Setup(prog, args[1:], os.Stdin, os.Stdout)
+	}
+	if len(args) > 0 && args[0] == "connect-raw" {
+		return connectRaw(args[1:], os.Stdout)
 	}
 	o, err := parse(args, os.Getenv("PF_SERVE_TOKEN"), os.Getenv("PF_CLIENT_TOKEN"), os.Stdout)
 	if err != nil || o == nil {

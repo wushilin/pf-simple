@@ -982,7 +982,7 @@ func (h *tunnelHub) drop(t *relayTunnel, why string) {
 	for _, c := range waiting {
 		c.fail("the tunnel closed")
 	}
-	pipes.interruptListener(t.stats)
+	pipes.interruptListener(t.stats, "listener stopped")
 	changes.notify()
 	log.Printf("relay: closed %s: %s", wordLabel(t.word), why)
 }

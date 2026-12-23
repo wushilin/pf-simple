@@ -9,6 +9,7 @@
 <script src="app.js" defer></script>
 <script src="flows.js" defer></script>
 <script src="relay.js" defer></script>
+<script src="httpstunnel.js" defer></script>
 </head>
 <body>
 <header class="bar">
@@ -44,6 +45,7 @@
       <button class="tab" type="button" role="tab" id="tab-btn-listeners" data-tab="listeners" aria-controls="tab-listeners">Listeners</button>
       <button class="tab" type="button" role="tab" id="tab-btn-flows" data-tab="flows" aria-controls="tab-flows">Flow log</button>
       <button class="tab" type="button" role="tab" id="tab-btn-relay" data-tab="relay" aria-controls="tab-relay" hidden>Relay hub</button>
+      <button class="tab" type="button" role="tab" id="tab-btn-https-tunnel" data-tab="https-tunnel" aria-controls="tab-https-tunnel" hidden>HTTPS tunnel</button>
       <button class="tab" type="button" role="tab" id="tab-btn-api" data-tab="api" aria-controls="tab-api">API</button>
     </nav>
 
@@ -220,6 +222,43 @@
       </div>
     </section>
 
+    <section id="tab-https-tunnel" role="tabpanel" aria-labelledby="tab-btn-https-tunnel" hidden>
+      <h2 class="relay-card-title">Settings</h2>
+      <div class="relay-word">
+        <label class="relay-setting" for="ht-enabled">
+          <input class="switch" type="checkbox" role="switch" id="ht-enabled">
+          <span class="relay-setting-text">
+            <b>HTTPS tunnel</b>
+            <span>Lets whoever holds a token below open a TCP connection from this server to one of the token's targets, over https, with <code>pf-client connect-raw</code>. The tunnel link is <code id="ht-endpoint"></code>. Off, or without a valid token, it answers as if it did not exist.</span>
+          </span>
+        </label>
+        <div class="relay-none" id="ht-fixed" hidden>Start pf-simple from a config file (-c) to use the HTTPS tunnel.</div>
+        <div class="relay-none" id="ht-off" hidden>The tunnel is off, so the tokens below do not work now.</div>
+      </div>
+      <div id="ht-details">
+      <h2 class="relay-card-title">Token groups</h2>
+      <div class="toolbar">
+        <span class="toolbar-note">Every token of a group reaches the group's targets and nothing else.</span>
+        <div class="toolbar-actions"><button class="btn btn-add" type="button" id="ht-add"><span aria-hidden="true">+</span> Add group</button></div>
+      </div>
+      <div class="relay-word" id="ht-token" hidden>
+        <div class="tenant-token ht-new-token">
+          <p id="ht-token-text"></p>
+          <code id="ht-token-value" title="Click to select"></code>
+          <p>To use it, replacing any part in capitals:</p>
+          <code id="ht-token-example" title="Click to select"></code>
+          <div class="relay-actions">
+            <button class="act" type="button" id="ht-token-copy">Copy token</button>
+            <button class="act" type="button" id="ht-example-copy">Copy command</button>
+            <button class="act" type="button" id="ht-token-done">I have saved it</button>
+          </div>
+        </div>
+      </div>
+      <div id="ht-groups"></div>
+      <div class="empty relay-empty" id="ht-empty"><img src="logo-sleep.svg" alt=""><span>No groups yet. Add one with the targets it may reach, then make tokens in it.</span></div>
+      </div>
+    </section>
+
     <section id="tab-api" role="tabpanel" aria-labelledby="tab-btn-api" hidden>
       <p class="api-note">Every endpoint takes this console session, or the console password in the <code>X-API-Token</code> header. Changes also need <code>X-PF-Console: 1</code> or <code>X-API-Token</code>. <a href="swagger/" target="_blank" rel="noopener">Open in a new window</a> · <a href="openapi.json" target="_blank" rel="noopener">openapi.json</a></p>
       <iframe id="api-frame" class="api-frame" title="API explorer"></iframe>
@@ -277,6 +316,24 @@
       <button class="btn btn-quiet probe-btn" type="button" id="editor-probe-btn" title="Check now whether the target can be reached">Probe</button>
       <button class="btn btn-quiet" type="button" id="editor-cancel">Cancel</button>
       <button class="btn btn-primary" type="submit" id="editor-save">Add and start</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="ht-editor" aria-labelledby="ht-editor-title">
+  <form id="ht-editor-form" method="dialog" class="editor" autocomplete="off" novalidate>
+    <h2 id="ht-editor-title">Add group</h2>
+    <label class="field wide" id="ht-name-field"><span>Name</span><input id="ht-name" maxlength="32" placeholder="vpn-users"></label>
+    <div class="ht-edit-row ht-edit-head" aria-hidden="true"><span>Host</span><span>Ports</span><span>Address (optional)</span><span></span></div>
+    <div id="ht-edit-rows"></div>
+    <div><button class="act" type="button" id="ht-target-add">Add target</button></div>
+    <p class="editor-note"><b>Host</b>: a name, an IP, a range like 10.0.0.0/24, or * for any. A name only matches a request for that name. <b>Ports</b>: 1194, or 443, 8000-8100. <b>Address</b>: the IP or range the connection must really go to; with one IP the server connects there without asking DNS. Without it the server looks the host up, and a client may not choose an address.</p>
+    <p class="editor-note" id="ht-fences" hidden></p>
+    <p class="editor-note">Open connections that the new list does not allow are reset.</p>
+    <p class="editor-error" id="ht-editor-error" role="alert"></p>
+    <div class="editor-actions">
+      <button class="btn btn-quiet" type="button" id="ht-editor-cancel">Cancel</button>
+      <button class="btn btn-primary" type="submit" id="ht-editor-save">Add group</button>
     </div>
   </form>
 </dialog>

@@ -44,6 +44,7 @@ func (s *consoleServer) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+p+"/relay/quic/certificate", write(s.handleQUICCertificate))
 	mux.HandleFunc("POST "+p+"/relay/tenants", write(s.handleAddTenant))
 	mux.HandleFunc("POST "+p+"/relay/tenants/{name}/{action}", write(s.handleTenantAction))
+	s.httpsTunnelRoutes(mux, p, read, write)
 }
 
 // apiListener is a listener without its pipes; they have their own

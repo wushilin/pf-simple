@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/wushilin/pf-simple/internal/httptunnel"
 	"github.com/wushilin/pf-simple/internal/tunnel"
 )
 
@@ -55,6 +56,7 @@ func main() {
 	}
 	mgr := newManager(cfg.forwards, policy, halfCloseIdleTimeout)
 	mgr.configPath, mgr.consoleRaw, mgr.tunnelRaw = cfg.configPath, cfg.consoleRaw, cfg.tunnelRaw
+	mgr.httpsRaw = cfg.httpsTunnel
 	var console *consoleServer
 	if cfg.console != nil {
 		console = newConsoleServer(cfg.console.addr, cfg.console.password, mgr)
@@ -75,7 +77,13 @@ func main() {
 		if err := console.tls.start(cfg.console.tlsMode, cfg.console.tlsDir, cfg.console.tlsNames); err != nil {
 			log.Fatalf("%v", err)
 		}
+		// Like the hub, always there with a console, and off until the
+		// config file or the console turns it on.
+		if console.httpsTunnel, err = newHTTPSTunnel(cfg.httpsTunnel, halfCloseIdleTimeout, mgr.allocID, policy); err != nil {
+			log.Fatalf("https tunnel: %v", err)
+		}
 		if cfg.configPath != "" {
+			console.httpsTunnel.persist = mgr.saveHTTPSTunnel
 			console.tls.persist = mgr.saveConsoleTLS
 		}
 		console.tunnels.enabled = cfg.tunnel != nil && cfg.tunnel.enabled
@@ -124,6 +132,9 @@ func run(ctx context.Context, mgr *manager, console *consoleServer) error {
 		}
 		if console.tunnels.enabled {
 			mode += ", tunnels on"
+		}
+		if console.httpsTunnel != nil && console.httpsTunnel.enabled {
+			mode += ", HTTPS tunnel on"
 		}
 		log.Printf("console on %s://%s%s/ (%s)", scheme, ln.Addr(), console.prefix, mode)
 		if q := console.tunnels.quic; q != nil && q.set.Enabled {
@@ -187,8 +198,11 @@ func acceptConnections(ctx context.Context, ln net.Listener, l *listenerStats, i
 
 // reject refuses a connection over max_connections with an immediate RST.
 func reject(c net.Conn) {
-	if tcp, ok := c.(*net.TCPConn); ok {
-		_ = tcp.SetLinger(0)
+	switch x := c.(type) {
+	case *net.TCPConn:
+		_ = x.SetLinger(0)
+	case *httptunnel.Conn:
+		x.Fail("refused")
 	}
 	_ = c.Close()
 }

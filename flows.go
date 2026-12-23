@@ -99,7 +99,7 @@ func (p *pipe) flow() flowView {
 	l := p.listener
 	return flowView{
 		ID: p.id, Seq: flowSeq.Add(1), ListenerID: l.id, Listener: l.labelFor(l.listen), Target: l.target,
-		Client: p.client.RemoteAddr().String(), Local: p.client.LocalAddr().String(),
+		Client: l.clientOf(p.client), Local: p.client.LocalAddr().String(),
 		UpstreamLocal: p.upstream.LocalAddr().String(), UpstreamRemote: p.upstream.RemoteAddr().String(),
 		Started: p.started.UnixMilli(), BytesUp: p.up.written.Load(), BytesDown: p.down.written.Load(),
 	}
@@ -141,7 +141,7 @@ func (f *flowLog) ended(p *pipe, idle bool) flowView {
 func (f *flowLog) refused(id uint64, l *listenerStats, start time.Time, client net.Conn, result, reason string) {
 	f.record(flowView{
 		ID: id, Seq: flowSeq.Add(1), ListenerID: l.id, Listener: l.labelFor(l.listen), Target: l.target,
-		Client: client.RemoteAddr().String(), Local: client.LocalAddr().String(),
+		Client: l.clientOf(client), Local: client.LocalAddr().String(),
 		Started: start.UnixMilli(), Ended: time.Now().UnixMilli(), Result: result, Reason: reason,
 	})
 }

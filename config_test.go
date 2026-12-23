@@ -154,7 +154,7 @@ func startLimitedForwarderWithIdle(t *testing.T, target string, idle time.Durati
 		cancel()
 		ln.Close()
 		<-done
-		pipes.interruptListener(l)
+		pipes.interruptListener(l, "listener stopped")
 		l.conns.Wait()
 	})
 	return ln.Addr().String()

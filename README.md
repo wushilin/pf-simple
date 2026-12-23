@@ -1041,6 +1041,96 @@ Every SDK has to pass the conformance suite in
 [`conformance/`](conformance/README.md), which runs it against a real hub
 and against the Go SDK.
 
+## HTTPS tunnel: reach a target through the server
+
+The relay hub joins two clients. The HTTPS tunnel needs only one: the server
+itself connects to the target, as an HTTPS proxy does with `CONNECT`. It is
+for a client that can only get out over https and needs a TCP service the
+server can reach, such as an OpenVPN server.
+
+1. In the console's **HTTPS tunnel** tab, turn it on and add a **group** with
+   the targets it may reach. A target is a host (a name, an IP, a range or
+   `*`), ports, and optionally the address the connection must really go to.
+2. Add a **token** to the group for each user or device. It is shown once;
+   the config file keeps only its SHA-256. Every token of a group reaches the
+   group's targets and nothing else.
+3. On the client:
+
+```sh
+pf-client connect-raw -c https://relay.example.com/pf/tunnel -t <token> \
+    -h vpn.example.com:1194 -b 127.0.0.1:1194
+```
+
+Each connection to `127.0.0.1:1194` on the client is now a connection of its
+own from the server to `vpn.example.com:1194`.
+
+| Flag | Meaning |
+| --- | --- |
+| `-c`, `--connect` | The tunnel link, as the HTTPS tunnel tab shows it. |
+| `-t`, `--token` | The token. Defaults to `$PF_TUNNEL_TOKEN`, which keeps it out of the process list. |
+| `-h`, `--host` | The target, `host:port`, as the server reaches it. |
+| `-b`, `--bind` | Where to listen: `address:port`, or a port alone for `127.0.0.1`. `stdio` carries one connection over stdin/stdout, for ssh's `ProxyCommand`. |
+| `--address` | Has the server connect to this IP instead of looking the host up, if a target of the group has such an address. |
+| `--ca`, `-k` | For a server whose certificate is not public, as for `connect`. |
+
+These flags are `connect-raw`'s own: `-c`, `-t` and `-h` mean something else to
+the other commands.
+
+It needs https, from a proxy in front or [from pf-simple
+itself](#https-without-a-proxy). The endpoint is `PUT /pf/tunnel`; a reverse
+proxy must pass on `Upgrade` and `Connection`, as for the
+[console](#web-console), and set `X-Forwarded-Proto`. Without a valid token
+the endpoint answers 404, like any path that does not exist.
+
+### OpenVPN
+
+The VPN server must listen on TCP (`proto tcp-server`). In the client's
+`.ovpn` file:
+
+```
+proto tcp-client
+remote 127.0.0.1 1194
+# Only if the VPN takes over the default route: keep the way to the
+# pf-simple server (its public IP) outside the VPN, or the tunnel would
+# run through itself.
+route 203.0.113.10 255.255.255.255 net_gateway
+```
+
+TCP inside TCP slows down on a link that loses packets. Where UDP gets
+through, use the VPN directly.
+
+### Good to know
+
+- **Nothing is resumed.** If a link breaks, the connection is reset on both
+  ends and the program using it connects again; OpenVPN does that on its own.
+- A change in the console reaches open connections: replacing or deleting a
+  token, or removing a target, resets the connections that depended on it.
+- `*` without an address reaches everything the server can: itself, its
+  console and its network. The fences `allow_target_hosts` and
+  `allow_target_ports` in `[console]` limit tunnels too.
+- The connections are in the Flow log, under `group/token`.
+
+In the config file, where the console writes it:
+
+```toml
+[https_tunnel]
+enabled = true
+
+[[https_tunnel.group]]
+name = "vpn-users"
+
+[[https_tunnel.group.target]]
+host = "vpn.example.com"
+ports = "1194"               # or "443, 8000-8100"
+address = "10.0.0.5"         # optional: an IP or a CIDR
+
+[[https_tunnel.group.token]]
+name = "alice-laptop"
+token_sha256 = "..."         # made by the console
+```
+
+The protocol is specified in [`docs/HTTPS-TUNNEL.md`](docs/HTTPS-TUNNEL.md).
+
 ## Running under systemd
 
 ```ini
@@ -1266,6 +1356,12 @@ by `/pf/openapi.json` and browsable in the console's API tab (or at
 | `POST /pf/api/relay/{id}/reset`, `/clear` | End a word's tunnel, or also clear its binding to a token |
 | `POST /pf/api/relay/tenants` | Add a named token (`{"name": "..."}`); answers with the serve token, once |
 | `POST /pf/api/relay/tenants/{name}/rotate`, `/delete` | Replace a serve token, or delete it |
+| `GET /pf/api/https-tunnel` | The HTTPS tunnel's groups, tokens and open connections |
+| `POST /pf/api/https-tunnel/settings` | Turn it on or off (`{"enabled": true}`) |
+| `POST /pf/api/https-tunnel/groups` | Add a group (`{"name": "...", "targets": [{"host": "...", "ports": "...", "address": "..."}]}`) |
+| `POST /pf/api/https-tunnel/groups/{group}/targets`, `/delete` | Replace a group's targets, or delete the group |
+| `POST /pf/api/https-tunnel/groups/{group}/tokens` | Add a token (`{"name": "..."}`); answers with it, once |
+| `POST /pf/api/https-tunnel/groups/{group}/tokens/{name}/rotate`, `/delete` | Replace a token, or delete it |
 
 Authenticate with the console password in an `X-API-Token` header, or with
 a console session cookie. A request that changes something must also carry

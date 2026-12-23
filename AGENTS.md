@@ -90,3 +90,13 @@ Rules:
 
 Changes that are not on the wire (logging, retries, the console, command
 line flags, config keys) are not protocol changes and need no new version.
+
+## The HTTPS tunnel is a separate protocol
+
+`PUT <prefix>/tunnel` (`httpstunnel.go`, `internal/httptunnel/`,
+`internal/clientcli/connectraw.go`, `pf-client connect-raw`) is `pf-tunnel/1`,
+specified in [`docs/HTTPS-TUNNEL.md`](docs/HTTPS-TUNNEL.md). It is not part of
+the tunnel protocol above: it has no number there, the SDKs and the
+conformance suite do not cover it, and it must not touch the hub's endpoints,
+headers or tokens. Its version is in the `Upgrade` header. Once released, a
+change to it on the wire is `pf-tunnel/2`, and `/1` stays supported.

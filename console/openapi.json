@@ -31,6 +31,9 @@
    "name": "Relay hub"
   },
   {
+   "name": "HTTPS tunnel"
+  },
+  {
    "name": "System"
   }
  ],
@@ -1938,6 +1941,563 @@
      }
     }
    }
+  },
+  "/https-tunnel": {
+   "get": {
+    "tags": [
+     "HTTPS tunnel"
+    ],
+    "summary": "The HTTPS tunnel's groups, tokens and open connections",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPSTunnel"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Not signed in and no valid X-API-Token",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/https-tunnel/settings": {
+   "post": {
+    "tags": [
+     "HTTPS tunnel"
+    ],
+    "summary": "Turn the HTTPS tunnel on or off",
+    "description": "Turning it off resets its connections.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "enabled"
+        ],
+        "properties": {
+         "enabled": {
+          "type": "boolean"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "400": {
+      "description": "enabled is missing",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Not signed in and no valid X-API-Token",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Missing X-PF-Console / X-API-Token header, or pf-simple was not started from a config file",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/https-tunnel/groups": {
+   "post": {
+    "tags": [
+     "HTTPS tunnel"
+    ],
+    "summary": "Add a token group",
+    "description": "A group has targets, and tokens that may reach them.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "name"
+        ],
+        "properties": {
+         "name": {
+          "type": "string",
+          "description": "1 to 32 letters, digits, '-', '_' or '.', starting with a letter or digit"
+         },
+         "targets": {
+          "type": "array",
+          "items": {
+           "$ref": "#/components/schemas/TunnelTarget"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "400": {
+      "description": "Bad name or target",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "The name is taken",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Not signed in and no valid X-API-Token",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Missing X-PF-Console / X-API-Token header, or pf-simple was not started from a config file",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/https-tunnel/groups/{group}/targets": {
+   "parameters": [
+    {
+     "name": "group",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     }
+    }
+   ],
+   "post": {
+    "tags": [
+     "HTTPS tunnel"
+    ],
+    "summary": "Replace a group's targets",
+    "description": "Open connections that the new list does not allow are reset.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "targets"
+        ],
+        "properties": {
+         "targets": {
+          "type": "array",
+          "items": {
+           "$ref": "#/components/schemas/TunnelTarget"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "400": {
+      "description": "Bad name or target",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "No such group or token",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Not signed in and no valid X-API-Token",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Missing X-PF-Console / X-API-Token header, or pf-simple was not started from a config file",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/https-tunnel/groups/{group}/delete": {
+   "parameters": [
+    {
+     "name": "group",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     }
+    }
+   ],
+   "post": {
+    "tags": [
+     "HTTPS tunnel"
+    ],
+    "summary": "Delete a group",
+    "description": "Deletes its tokens too, and resets their connections.",
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "404": {
+      "description": "No such group or token",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Not signed in and no valid X-API-Token",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Missing X-PF-Console / X-API-Token header, or pf-simple was not started from a config file",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/https-tunnel/groups/{group}/tokens": {
+   "parameters": [
+    {
+     "name": "group",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     }
+    }
+   ],
+   "post": {
+    "tags": [
+     "HTTPS tunnel"
+    ],
+    "summary": "Add a token to a group",
+    "description": "The config file holds only the token's SHA-256.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "name"
+        ],
+        "properties": {
+         "name": {
+          "type": "string",
+          "description": "1 to 32 letters, digits, '-', '_' or '.', starting with a letter or digit"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "The new token. It is not stored; this response is the only time it is available.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "name": {
+           "type": "string"
+          },
+          "token": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Bad name or target",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "No such group or token",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "The name is taken",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Not signed in and no valid X-API-Token",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Missing X-PF-Console / X-API-Token header, or pf-simple was not started from a config file",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/https-tunnel/groups/{group}/tokens/{name}/rotate": {
+   "parameters": [
+    {
+     "name": "group",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     }
+    },
+    {
+     "name": "name",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     }
+    }
+   ],
+   "post": {
+    "tags": [
+     "HTTPS tunnel"
+    ],
+    "summary": "Replace a token",
+    "description": "The old one stops working and its connections are reset.",
+    "responses": {
+     "200": {
+      "description": "The new token. It is not stored; this response is the only time it is available.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "name": {
+           "type": "string"
+          },
+          "token": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "No such group or token",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Not signed in and no valid X-API-Token",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Missing X-PF-Console / X-API-Token header, or pf-simple was not started from a config file",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/https-tunnel/groups/{group}/tokens/{name}/delete": {
+   "parameters": [
+    {
+     "name": "group",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     }
+    },
+    {
+     "name": "name",
+     "in": "path",
+     "required": true,
+     "schema": {
+      "type": "string"
+     }
+    }
+   ],
+   "post": {
+    "tags": [
+     "HTTPS tunnel"
+    ],
+    "summary": "Delete a token",
+    "description": "Resets its connections.",
+    "responses": {
+     "204": {
+      "description": "Done"
+     },
+     "404": {
+      "description": "No such group or token",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Not signed in and no valid X-API-Token",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Missing X-PF-Console / X-API-Token header, or pf-simple was not started from a config file",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -1950,6 +2510,107 @@
    }
   },
   "schemas": {
+   "TunnelTarget": {
+    "type": "object",
+    "required": [
+     "host",
+     "ports"
+    ],
+    "properties": {
+     "host": {
+      "type": "string",
+      "description": "A host name, an IP, a CIDR, or * for any",
+      "example": "vpn.example.com"
+     },
+     "ports": {
+      "type": "string",
+      "description": "Ports and ranges",
+      "example": "443, 8000-8100"
+     },
+     "address": {
+      "type": "string",
+      "description": "IP or CIDR the connection must really go to; empty: wherever DNS says",
+      "example": "10.0.0.5"
+     }
+    }
+   },
+   "HTTPSTunnel": {
+    "type": "object",
+    "properties": {
+     "manage": {
+      "type": "boolean",
+      "description": "Whether it can be set up here: only when pf-simple runs from a config file"
+     },
+     "enabled": {
+      "type": "boolean"
+     },
+     "path": {
+      "type": "string",
+      "example": "/pf/tunnel"
+     },
+     "groups": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "targets": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/TunnelTarget"
+         }
+        },
+        "tokens": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "name": {
+            "type": "string"
+           },
+           "lastUsed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix milliseconds; absent if not since pf-simple started"
+           },
+           "opened": {
+            "type": "integer",
+            "format": "int64"
+           },
+           "failed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Requests with this token that got no connection"
+           },
+           "bytesUp": {
+            "type": "integer",
+            "format": "int64"
+           },
+           "bytesDown": {
+            "type": "integer",
+            "format": "int64"
+           },
+           "conns": {
+            "type": "integer",
+            "description": "Open connections"
+           },
+           "sessions": {
+            "type": "array",
+            "description": "The newest open connections, at most 500: each as in /connections, with its target",
+            "items": {
+             "type": "object"
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   },
    "Error": {
     "type": "object",
     "properties": {
